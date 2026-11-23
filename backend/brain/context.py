@@ -233,7 +233,8 @@ def _recency(node: dict) -> float:
 
 def rank(kg, query: str, top_k: int = 8) -> list[tuple[str, float]]:
     live = {nid for nid, n in kg._nodes.items()
-            if n["type"] not in _SKIP_TYPES and n.get("properties", {}).get("search_result") != "true"}
+            if n["type"] not in _SKIP_TYPES and n.get("properties", {}).get("search_result") != "true"
+            and n.get("properties", {}).get("status") != "scraped"}
     rankings = []
     if kg._store is not None:
         rankings.append([nid for nid, _ in kg._store.fts_search(query, 30) if nid in live])
@@ -261,7 +262,7 @@ def _facts_for(kg, nid: str, limit: int = 5) -> list[str]:
     adj = kg._adj_idx.get(nid, {})
     for e in adj.get("out", []) + adj.get("in", []):
         rel = e.get("relation", "")
-        if rel in ("precedes", "has_task_result", "references", "has_note", "has_conversation"):
+        if rel in ("precedes", "has_task_result", "references", "has_note", "has_conversation", "mentioned_in"):
             continue
         src, tgt = kg.get_node(e["source"]), kg.get_node(e["target"])
         if not src or not tgt or tgt["type"] in _SKIP_TYPES or src["type"] in _SKIP_TYPES:

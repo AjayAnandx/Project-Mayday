@@ -1,9 +1,37 @@
 import { useState } from 'react'
-import { Check, ChevronDown, Copy, ExternalLink, Wrench } from 'lucide-react'
+import { motion } from 'motion/react'
+import { Check, ChevronDown, Copy, Wrench } from 'lucide-react'
 import type { ChatMessage } from '../../hooks/useChat'
 import { cn } from '../../lib/utils'
 import { MarkdownRenderer } from './MarkdownRenderer'
 import { ChatOpenUIBlock } from '../../openui/ChatOpenUIBlock'
+import { hasOpenUI, splitOpenUI } from '../../openui/split'
+
+/**
+ * An assistant reply. In the web chat every reply is an OpenUI program the model designed for
+ * that answer; plain markdown (older messages, or a model that ignored the format) renders as
+ * styled prose, which is what the OpenUI `Text` component renders too.
+ */
+function AssistantContent({ content, streaming }: { content: string; streaming: boolean }) {
+  const segments = splitOpenUI(content, streaming)
+  if (segments.length === 1 && segments[0].kind === 'md') return <MarkdownRenderer content={content} />
+  return (
+    <div className="space-y-3">
+      {segments.map((s, i) => s.kind === 'md'
+        ? <div key={i}><MarkdownRenderer content={s.text} /></div>
+        : <ChatOpenUIBlock key={i} ui={{ lang: s.lang }} streaming={!s.complete} expandable={false} />)}
+    </div>
+  )
+}
+
+/** Readable text of a reply for the copy button (an OpenUI program copies as its strings, not code). */
+function copyText(content: string): string {
+  if (!hasOpenUI(content)) return content
+  const strings = [...content.matchAll(/"((?:[^"\\]|\\.)*)"/g)]
+    .map(m => { try { return JSON.parse(`"${m[1]}"`) as string } catch { return m[1] } })
+    .filter(s => s.length > 2 && !/^(https?:|\/|[a-z_]+$)/.test(s))
+  return strings.join('\n')
+}
 
 /** Small gradient "M" mark used as Mayday's avatar. */
 export function MaydayAvatar({ size = 'md', pulse = false }: { size?: 'sm' | 'md'; pulse?: boolean }) {
@@ -60,9 +88,9 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
-/** A run of consecutive tool calls, collapsed into one card. */
+/** A run of consecutive tool calls: one quiet "Used N tools" row; cards the tools returned show below it. */
 export function ToolActivity({ tools, compact = false }: { tools: ChatMessage[]; compact?: boolean }) {
-  const media = tools.filter(t => t.image_url || (t.artifact_url && t.artifact_title))
+  const media = tools.filter(t => t.image_url)
   const cards = tools.filter(t => t.ui?.lang)
   const [open, setOpen] = useState(false)
   // An approval card alone needs no "used a tool" header.
@@ -74,25 +102,19 @@ export function ToolActivity({ tools, compact = false }: { tools: ChatMessage[];
   const names = [...new Set(tools.map(t => prettyToolName(t.tool_name).split(' · ')[0]))]
 
   return (
-    <div className={cn('flex gap-3', compact ? 'pl-0' : 'pl-11')}>
-      <div className="min-w-0 flex-1 rounded-2xl border border-white/[0.06] bg-white/[0.02]">
-        <button
-          onClick={() => setOpen(o => !o)}
-          aria-expanded={open}
-          className="w-full flex items-center gap-2 px-3 py-2 text-left"
-        >
-          <span className="w-5 h-5 rounded-md bg-green/15 flex items-center justify-center shrink-0">
-            <Wrench className="h-3 w-3 text-green" />
-          </span>
-          <span className="text-xs text-subtext0 truncate flex-1">
-            {tools.length === 1
-              ? <><span className="text-subtext1">{prettyToolName(tools[0].tool_name)}</span><span className="text-overlay1"> — {tools[0].content.split('\n')[0].slice(0, 90)}</span></>
-              : <>Used <span className="text-subtext1">{tools.length} tools</span> · {names.slice(0, 4).join(', ')}{names.length > 4 ? '…' : ''}</>}
-          </span>
-          <ChevronDown className={cn('h-3.5 w-3.5 text-overlay1 shrink-0 transition-transform', open && 'rotate-180')} />
+    <motion.div initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}
+                className={cn('space-y-2', compact ? 'pl-0' : 'pl-11')}>
+      <div>
+        <button onClick={() => setOpen(o => !o)} aria-expanded={open}
+                className="flex items-center gap-1.5 rounded-lg px-1.5 py-1 -ml-1.5 text-left text-xs text-overlay1 hover:bg-white/[0.03] hover:text-subtext0">
+          <Wrench className="h-3 w-3 text-green/70" />
+          {tools.length === 1
+            ? <span className="truncate max-w-[60ch]">{prettyToolName(tools[0].tool_name)}</span>
+            : <span>Used {tools.length} tools · {names.slice(0, 4).join(', ')}{names.length > 4 ? '…' : ''}</span>}
+          <ChevronDown className={cn('h-3 w-3 shrink-0 transition-transform', open && 'rotate-180')} />
         </button>
         {open && (
-          <ol className="border-t border-white/[0.05] px-3 py-2 space-y-2">
+          <ol className="mt-1 space-y-2 rounded-xl border border-white/[0.05] bg-white/[0.015] px-3 py-2">
             {tools.map(t => (
               <li key={t.id} className="text-[11px]">
                 <p className="font-medium text-green/90">{prettyToolName(t.tool_name)}</p>
@@ -101,27 +123,13 @@ export function ToolActivity({ tools, compact = false }: { tools: ChatMessage[];
             ))}
           </ol>
         )}
-        {cards.map(t => (
-          <div key={`ui-${t.id}`} className="border-t border-white/[0.05] p-3">
-            <ChatOpenUIBlock ui={t.ui!} />
-          </div>
-        ))}
-        {media.map(t => (
-          <div key={`m-${t.id}`} className="border-t border-white/[0.05] p-2">
-            {t.image_url && (
-              <img src={t.image_url} alt={`Result of ${prettyToolName(t.tool_name)}`}
-                   className="max-h-72 w-full object-contain rounded-xl bg-black/40" />
-            )}
-            {t.artifact_url && t.artifact_title && (
-              <button onClick={() => window.open(t.artifact_url!, '_blank')}
-                      className="mt-1 flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-green hover:bg-green/10">
-                <ExternalLink className="h-3 w-3" /> {t.ui ? 'Open full page' : <>Open “{t.artifact_title}”</>}
-              </button>
-            )}
-          </div>
-        ))}
       </div>
-    </div>
+      {cards.map(t => <ChatOpenUIBlock key={`ui-${t.id}`} ui={t.ui!} />)}
+      {media.map(t => (
+        <img key={`m-${t.id}`} src={t.image_url} alt={`Result of ${prettyToolName(t.tool_name)}`}
+             className="max-h-72 w-full object-contain rounded-2xl border border-white/[0.06] bg-black/40" />
+      ))}
+    </motion.div>
   )
 }
 
@@ -137,14 +145,15 @@ export function MessageBubble({ message, compact = false }: MessageBubbleProps) 
 
   if (message.role === 'user') {
     return (
-      <div className="flex justify-end">
+      <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}
+                  className="flex justify-end">
         <div className={cn(
           'rounded-2xl rounded-br-md bg-white/[0.07] border border-white/[0.06] text-text whitespace-pre-wrap break-words',
           compact ? 'max-w-[90%] px-3 py-2 text-xs' : 'max-w-[80%] px-4 py-2.5 text-sm',
         )}>
           {message.content}
         </div>
-      </div>
+      </motion.div>
     )
   }
 
@@ -161,19 +170,21 @@ export function MessageBubble({ message, compact = false }: MessageBubbleProps) 
     )
   }
 
+  const streaming = !!message.streaming
   return (
-    <div className="group flex gap-3">
-      {!compact && <MaydayAvatar />}
+    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }}
+                className="group flex gap-3">
+      {!compact && <MaydayAvatar pulse={streaming} />}
       <div className="min-w-0 flex-1">
         <div className={cn('text-text', compact ? 'text-xs' : 'text-sm pt-1')}>
-          <MarkdownRenderer content={message.content} />
+          <AssistantContent content={message.content} streaming={streaming} />
         </div>
-        {!compact && (
+        {!compact && !streaming && (
           <div className="mt-1 -ml-1.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-            <CopyButton text={message.content} />
+            <CopyButton text={copyText(message.content)} />
           </div>
         )}
       </div>
-    </div>
+    </motion.div>
   )
 }

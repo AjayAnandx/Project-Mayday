@@ -1,0 +1,42 @@
+[
+  {
+    "name": "smalltalk",
+    "prompt": "hi mayday",
+    "lang": "root = Stack([t])\nt = Text(\"Hey! What can I take off your plate today?\")"
+  },
+  {
+    "name": "listings",
+    "prompt": "pool villas in Goa for 12 under 15k",
+    "lang": "root = Stack([lead, grid, note, next])\nlead = Text(\"Found **3 pool villas in Goa** that sleep 12. Two show prices under ₹15,000/night.\")\ngrid = Items([v1, v2, v3])\nv1 = Item(\"Villa Azul\", \"Anjuna · 5 bedrooms\", [\"12 guests\", \"Private pool\", \"4.8★\"], \"₹13,900/night\", \"https://www.airbnb.co.in/rooms/123\", \"https://a0.muscache.com/im/pictures/azul.jpg\")\nv2 = Item(\"Casa Palms\", \"Candolim · 6 bedrooms\", [\"14 guests\", \"Shared pool\"], \"₹14,500/night\", \"https://www.airbnb.co.in/rooms/456\")\nv3 = Item(\"Sea Breeze House\", \"Morjim\", [\"12 guests\", \"Pool\"], \"Price not listed\", \"https://www.airbnb.co.in/rooms/789\")\nnote = Callout(\"info\", \"Prices change by date: open each listing to confirm for your dates.\")\nnext = QuickReplies([\"Only private pools\", \"Show North Goa only\", \"Check for next weekend\"])"
+  },
+  {
+    "name": "weather",
+    "prompt": "weather today",
+    "lang": "root = Stack([w, tip])\nw = Weather(\"Chennai\", \"31°C\", \"Partly cloudy\", \"33°C\", \"27°C\", [\"Humidity 74%\", \"Wind 14 km/h\", \"UV 8\"], [{\"day\": \"Sat\", \"condition\": \"Rain\", \"high\": \"30°\", \"low\": \"26°\"}, {\"day\": \"Sun\", \"condition\": \"Sunny\", \"high\": \"33°\", \"low\": \"27°\"}])\ntip = Callout(\"tip\", \"Carry an umbrella tomorrow: rain is likely after 3 pm.\")"
+  },
+  {
+    "name": "howto",
+    "prompt": "how do I renew my passport",
+    "lang": "root = Stack([lead, steps, warn, next])\nlead = Text(\"Renewal is online through **Passport Seva**, then one visit to a Passport Seva Kendra.\")\nsteps = Steps([{\"title\": \"Register on passportindia.gov.in\", \"detail\": \"Use the same name as on your current passport.\"}, {\"title\": \"Fill the re-issue form and pay\", \"detail\": \"Normal fee ₹1,500 (36 pages).\"}, {\"title\": \"Book an appointment and visit\", \"detail\": \"Bring the old passport and the original documents.\"}])\nwarn = Callout(\"warning\", \"Apply 6 months before expiry; many countries need 6 months' validity.\")\nnext = QuickReplies([\"Which documents do I need?\", \"Find my nearest PSK\"])"
+  },
+  {
+    "name": "compare",
+    "prompt": "iphone 16 vs pixel 9",
+    "lang": "root = Stack([lead, cmp, specs])\nlead = Text(\"Both are excellent; the **Pixel 9** is better value, the **iPhone 16** holds resale value longer.\")\ncmp = Compare([{\"name\": \"Pixel 9\", \"price\": \"₹74,999\", \"pros\": [\"Best-in-class camera AI\", \"7 years of updates\"], \"cons\": [\"Slower charging\"]}, {\"name\": \"iPhone 16\", \"price\": \"₹79,900\", \"pros\": [\"Fast A18 chip\", \"Strong resale\"], \"cons\": [\"60 Hz display\"]}], 0)\nspecs = Table([\"Spec\", \"Pixel 9\", \"iPhone 16\"], [[\"Display\", \"6.3\\\" 120 Hz\", \"6.1\\\" 60 Hz\"], [\"Battery\", \"4,700 mAh\", \"3,561 mAh\"]])"
+  },
+  {
+    "name": "data",
+    "prompt": "how has nifty 50 grown",
+    "lang": "root = Stack([lead, nums, chart, src])\nlead = Text(\"The Nifty 50 grew about **79×** from 1990 to 2025.\")\nnums = MetricRow([m1, m2])\nm1 = Metric(\"2025 close\", \"26,130\", \"+10.5% vs 2024\", [21731, 23645, 26130])\nm2 = Metric(\"CAGR 1990-2025\", \"13.3%\")\nchart = Chart(\"area\", \"Nifty 50 year-end close\", [\"2021\", \"2022\", \"2023\", \"2024\", \"2025\"], [{\"name\": \"Close\", \"values\": [17354, 18105, 21731, 23645, 26130]}])\nsrc = Text(\"Source: NSE year-end data.\")"
+  },
+  {
+    "name": "day",
+    "prompt": "what's on my plate today",
+    "lang": "root = Stack([lead, e1, t1, t2, next])\nlead = Text(\"You have **1 meeting** and **2 tasks** today.\")\ne1 = EventCard(\"Design review\", \"Today · 3:00–4:00 pm\", \"Zoom\")\nt1 = TaskCard(\"Send invoice to Acme\", \"Due today\", \"p1\")\nt2 = TaskCard(\"Book dentist\", \"Due Friday\", \"p3\")\nnext = QuickReplies([\"Plan my day\", \"Move the dentist task to next week\"])"
+  },
+  {
+    "name": "ask",
+    "prompt": "plan a weekend trip for me",
+    "lang": "root = Stack([lead, f])\nlead = Text(\"Happy to plan it. A few details first:\")\nf = Form(\"Weekend trip details\", [{\"name\": \"from\", \"label\": \"Starting city\"}, {\"name\": \"budget\", \"label\": \"Budget (₹)\", \"type\": \"number\"}, {\"name\": \"vibe\", \"label\": \"Vibe\", \"type\": \"select\", \"options\": [\"Beach\", \"Hills\", \"City\", \"Nature\"]}], \"Plan it\")"
+  }
+]

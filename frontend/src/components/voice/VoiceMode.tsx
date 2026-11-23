@@ -6,6 +6,7 @@ import { useRealtimeVoice } from '../../hooks/useRealtimeVoice'
 import { VoiceIndicator, VOICE_LABEL } from './VoiceIndicator'
 import { VoiceTranscript } from './VoiceTranscript'
 import { MaydayAvatar, MessageBubble } from '../chat/MessageBubble'
+import { hasOpenUI } from '../../openui/split'
 
 interface VoiceModeProps {
   onExit: () => void
@@ -46,14 +47,16 @@ export function VoiceMode({ onExit }: VoiceModeProps) {
       if (last.id !== prevAssistantId.current) {
         prevAssistantId.current = last.id
         prevAssistantLen.current = 0
-        // If the message has a dedicated voice summary, use it directly
-        if (last.voice_content) {
-          feedTokensRef.current(last.voice_content)
-          prevAssistantLen.current = -1
-        }
       }
-      // Fall back to content-diff if no voice_content
-      if (!last.voice_content && prevAssistantLen.current >= 0) {
+      // Prefer the dedicated voice summary. With streaming it arrives on the `final` message
+      // (same id), so speak it once when it appears — unless the text was already spoken by diff.
+      if (last.voice_content && prevAssistantLen.current !== -1) {
+        if (prevAssistantLen.current === 0) feedTokensRef.current(last.voice_content)
+        prevAssistantLen.current = -1
+      }
+      // Content-diff fallback only for finished plain-text messages: streamed deltas and UI
+      // programs (root = Stack(…)) would otherwise be read aloud as code.
+      if (!last.voice_content && !last.streaming && !hasOpenUI(last.content) && prevAssistantLen.current >= 0) {
         const prevLen = prevAssistantLen.current
         const currLen = last.content.length
         if (currLen > prevLen) {

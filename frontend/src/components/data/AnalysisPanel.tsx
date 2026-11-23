@@ -1,12 +1,14 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
 import {
   Upload, FileSpreadsheet, Eye, ChevronLeft, Loader2,
-  Database, X, Plus, BarChart3, Globe, Table2, Send, ExternalLink,
+  Database, X, Plus, BarChart3, Globe, Table2, Send, Download,
 } from 'lucide-react'
 import { api } from '../../services/api'
 import { useChatContext } from '../../context/ChatContext'
 import { useDataAnalysis } from '../../hooks/useDataAnalysis'
 import type { DataImportFile, DataImportParseResult, ChartOutput } from '../../types/data-import'
+import { ChartView } from '../../openui/ChartView'
+import { chartViewProps, type ChartJson } from '../../openui/chartData'
 import type { Project } from '../../types/project'
 
 function formatSize(bytes: number): string {
@@ -35,6 +37,7 @@ function ImportTab() {
   const [importError, setImportError] = useState('')
   const [importResult, setImportResult] = useState<{ message: string; data_points: number } | null>(null)
   const [generatingChart, setGeneratingChart] = useState(false)
+  const [importChart, setImportChart] = useState<ChartJson | null>(null)
 
   const loadFiles = useCallback(async () => {
     try {
@@ -119,8 +122,7 @@ function ImportTab() {
       const res = storeType === 'research' && topicInput.trim()
         ? await api.generateResearchChart({ topic: topicInput.trim(), chart_type: 'auto' })
         : await api.generateProjectChart(projectId, { chart_type: 'auto' })
-      const url = res.relative_url || res.url
-      if (url) window.open(url, '_blank')
+      setImportChart(res.chart_json ?? null)
     } catch (err: any) {
       setImportError(err.message || 'Chart generation failed — add data first')
     } finally {
@@ -304,8 +306,9 @@ function ImportTab() {
                   </button>
                 </div>
               )}
+              {importChart && <ChartView {...chartViewProps(importChart, topicInput || 'Imported data')} />}
               <p className="text-xs text-overlay0">
-                Research records are auto-created if the topic doesn't exist. Charts open in a new tab.
+                Research records are auto-created if the topic doesn't exist. Charts appear right here and in the Charts tab.
               </p>
             </div>
           </div>
@@ -338,7 +341,7 @@ function WebResearchTab() {
         </h3>
         <p className="text-xs text-overlay0 mb-3">
           Ask in natural language. The assistant searches the web (Exa), extracts structured rows,
-          stores them as data points, and auto-generates a chart that opens in a new tab.
+          stores them as data points, and shows the chart inline in the chat.
         </p>
         <div className="flex items-center gap-2">
           <input
@@ -365,7 +368,7 @@ function WebResearchTab() {
           <Globe className="h-10 w-10 mb-2 opacity-30" />
           <p className="text-sm max-w-md">
             Analysis dispatched to the assistant in the <span className="text-green">Chat</span> tab.
-            Watch the tool calls — when the chart is generated it will open automatically.
+            The chart appears inline in the chat when it is generated.
           </p>
         </div>
       )}
@@ -527,7 +530,7 @@ function ChartsTab() {
   const [mode, setMode] = useState<'research' | 'project'>('research')
   const [chartType, setChartType] = useState('auto')
   const [generating, setGenerating] = useState(false)
-  const [result, setResult] = useState<{ chart_type: string; data_points: number; url?: string; title?: string } | null>(null)
+  const [result, setResult] = useState<{ chart_type: string; data_points: number; title?: string } | null>(null)
   const [error, setError] = useState('')
   const [history, setHistory] = useState<ChartOutput[]>([])
   const [historyLoading, setHistoryLoading] = useState(false)
@@ -561,21 +564,6 @@ function ChartsTab() {
     loadHistory()
   }, [loadHistory])
 
-  useEffect(() => {
-    const handleArtifact = (e: Event) => {
-      if (!active) return
-      const url = (e as CustomEvent).detail?.url as string | undefined
-      if (!url) return
-      loadHistory()
-      if (url && history.some((o) => url.includes(o.dir))) {
-        const match = history.find((o) => url.includes(o.dir))
-        if (match) setSelectedOutput(match)
-      }
-    }
-    window.addEventListener('open-artifact', handleArtifact)
-    return () => window.removeEventListener('open-artifact', handleArtifact)
-  }, [active, history, loadHistory])
-
   const handleGenerate = async () => {
     if (!active || pointCount === 0) return
     setGenerating(true)
@@ -592,9 +580,7 @@ function ChartsTab() {
         return
       }
       setResult(res)
-      const url = res.relative_url || res.url
-      if (url) window.open(url, '_blank')
-      loadHistory()
+      await loadHistory()  // the new chart becomes the selected (newest) entry
     } catch (err: any) {
       setError(err.message || 'Failed to generate chart')
     } finally {
@@ -662,18 +648,7 @@ function ChartsTab() {
           {result && (
             <div className="mt-3 flex items-center gap-2 text-xs text-subtext1">
               <span className="px-2 py-0.5 rounded-full bg-green/10 text-green">{result.chart_type}</span>
-              <span>{result.data_points} points</span>
-              {result.url && (
-                <a
-                  href={result.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-1 text-green hover:text-text transition-colors"
-                >
-                  <ExternalLink className="h-3 w-3" />
-                  Open Chart
-                </a>
-              )}
+              <span>{result.data_points} points · shown below</span>
             </div>
           )}
         </div>
@@ -717,7 +692,6 @@ function ChartsTab() {
                     </p>
                     <p className="text-xs text-overlay0">{output.created_at}</p>
                   </div>
-                  <ExternalLink className="h-3.5 w-3.5 text-overlay0 shrink-0" />
                 </button>
               ))}
             </div>
@@ -728,21 +702,16 @@ function ChartsTab() {
                   <p className="text-xs text-subtext1">
                     {selectedOutput.chart_type} · {selectedOutput.data_points} points · {selectedOutput.created_at}
                   </p>
-                  <a
-                    href={selectedOutput.relative_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-1 text-xs text-green hover:text-text transition-colors"
-                  >
-                    <ExternalLink className="h-3 w-3" />
-                    Open in new tab
-                  </a>
+                  {selectedOutput.image_url && (
+                    <a href={selectedOutput.image_url} download
+                       className="flex items-center gap-1 text-xs text-green hover:text-text transition-colors">
+                      <Download className="h-3 w-3" /> PNG
+                    </a>
+                  )}
                 </div>
-                <iframe
-                  src={selectedOutput.relative_url}
-                  title={`Chart ${selectedOutput.dir}`}
-                  className="flex-1 w-full min-h-[300px] rounded-xl bg-black/60 border border-white/10"
-                />
+                {selectedOutput.chart_json
+                  ? <ChartView {...chartViewProps(selectedOutput.chart_json, `${selectedOutput.chart_type} chart`)} />
+                  : <p className="text-xs text-overlay0">This chart's data file is missing.</p>}
               </div>
             )}
           </>

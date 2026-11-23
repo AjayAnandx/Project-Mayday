@@ -13,7 +13,7 @@ import { VoiceMode } from './components/voice/VoiceMode'
 import { DocumentPanel } from './components/documents/DocumentPanel'
 import { AnalysisPanel } from './components/data/AnalysisPanel'
 import { ResearchPanel } from './components/research/ResearchPanel'
-import { ArtifactPanel } from './components/research/ArtifactPanel'
+import { CardPanel } from './components/chat/CardPanel'
 import { PlayerBar } from './components/player/PlayerBar'
 import { PlayerQueue } from './components/player/PlayerQueue'
 import { VideoPopup } from './components/player/VideoPopup'
@@ -26,9 +26,7 @@ function AppContent() {
   const { connected, newConversation } = useChatContext()
   const [currentPage, setCurrentPage] = useState<Page>('dashboard')
   const [searchOpen, setSearchOpen] = useState(false)
-  const [artifactUrl, setArtifactUrl] = useState<string | null>(null)
-  const [artifactTitle, setArtifactTitle] = useState('Artifact')
-  const [artifactUi, setArtifactUi] = useState<UiPayload | null>(null)
+  const [panelCard, setPanelCard] = useState<{ ui: UiPayload; title: string } | null>(null)
   const music = useMusicPlayer()
   const [showQueue, setShowQueue] = useState(false)
   const [showPopouts, setShowPopouts] = useState(false)
@@ -94,15 +92,15 @@ function AppContent() {
   }, [])
 
   useEffect(() => {
-    const handleArtifact = (e: Event) => {
-      const { url, title, ui } = (e as CustomEvent).detail
-      setArtifactUi(ui ?? null)
-      setArtifactUrl(url ?? null)
-      setArtifactTitle(title || 'Artifact')
+    // A card's expand button opens it larger in the side panel (OpenUIBlock dispatches 'open-card').
+    const handleCard = (e: Event) => {
+      const { title, ui } = (e as CustomEvent).detail ?? {}
+      if (!ui?.lang) return
+      setPanelCard({ ui, title: title || ui.title || 'Card' })
       setCurrentPage('chat')
     }
-    window.addEventListener('open-artifact', handleArtifact)
-    return () => window.removeEventListener('open-artifact', handleArtifact)
+    window.addEventListener('open-card', handleCard)
+    return () => window.removeEventListener('open-card', handleCard)
   }, [])
 
   useEffect(() => {
@@ -139,14 +137,9 @@ function AppContent() {
         {currentPage === 'data' && <AnalysisPanel />}
         {currentPage === 'research' && <ResearchPanel />}
         {currentPage === 'voice' && <VoiceMode onExit={() => setCurrentPage('dashboard')} />}
-        {(artifactUrl || artifactUi) && currentPage === 'chat' && (
-          <div className="absolute inset-y-0 right-0 w-[520px] max-w-full z-20 border-l border-surface2 shadow-2xl">
-            <ArtifactPanel
-              url={artifactUrl}
-              ui={artifactUi}
-              title={artifactTitle}
-              onClose={() => { setArtifactUrl(null); setArtifactUi(null) }}
-            />
+        {panelCard && currentPage === 'chat' && (
+          <div className="absolute inset-y-0 right-0 w-[560px] max-w-full z-20 border-l border-white/[0.06] shadow-2xl">
+            <CardPanel ui={panelCard.ui} title={panelCard.title} onClose={() => setPanelCard(null)} />
           </div>
         )}
         {showQueue && (

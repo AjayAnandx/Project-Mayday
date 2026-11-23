@@ -281,11 +281,6 @@ async def cmd_csv(update, context):
         if p and Path(p).exists():
             csv_path = Path(p)
             break
-    if not csv_path and j.get("artifact", {}).get("url"):
-        from backend.telegram.sender import _resolve_local_path
-        local = _resolve_local_path(j["artifact"]["url"])
-        if local:
-            csv_path = local
     if csv_path and csv_path.exists():
         await update.message.reply_document(document=open(csv_path, "rb"), filename=csv_path.name)
     else:
@@ -314,26 +309,15 @@ async def cmd_chart(update, context):
         await update.message.reply_text(_escape_md(res[:3500]), parse_mode="MarkdownV2")
         return
     try:
-        j = json.loads(res)
-        url = j.get("artifact", {}).get("url", "")
-        if not url:
-            await update.message.reply_text(_escape_md(j.get("message","Chart generated")[:3500]), parse_mode="MarkdownV2")
-            return
-        from backend.telegram.sender import _resolve_local_path
-        html_path = _resolve_local_path(url)
-        if not html_path or not html_path.exists():
-            await update.message.reply_text(f"Chart HTML not found at `{_escape_md(str(html_path))}`", parse_mode="MarkdownV2")
-            return
-        from backend.telegram.chart_png import render_chart_png
-        import asyncio
-        loop = asyncio.get_running_loop()
-        r = await loop.run_in_executor(None, lambda: render_chart_png(html_path))
-        if r.get("status") == "ok":
-            await update.message.reply_photo(photo=open(r["png_path"], "rb"), caption=f"📊 {resolved}")
+        from backend.telegram.sender import _chart_png_from_result
+        png = _chart_png_from_result(res)  # chart.png written by backend/core/chart_image.py
+        if png:
+            await update.message.reply_photo(photo=open(png, "rb"), caption=f"📊 {resolved}")
         else:
-            await update.message.reply_text(f"⚠️ Chart render failed: {_escape_md(r.get('message',''))}", parse_mode="MarkdownV2")
-            # fall back to sending html
-            await update.message.reply_document(document=open(html_path, "rb"), filename=html_path.name)
+            j = json.loads(res)
+            await update.message.reply_text(
+                _escape_md((j.get("message") or "Chart generated")[:3000] + " (image unavailable)"),
+                parse_mode="MarkdownV2")
     except Exception as e:
         await update.message.reply_text(f"⚠️ Chart error: {_escape_md(str(e)[:1000])}", parse_mode="MarkdownV2")
 

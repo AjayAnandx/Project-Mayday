@@ -1325,6 +1325,7 @@ class ProjectStore:
                     json_path = entry / "chart.json"
                     chart_type = ""
                     data_points = 0
+                    chart_json = None
                     if json_path.is_file():
                         try:
                             chart_json = _json.loads(json_path.read_text(encoding="utf-8"))
@@ -1332,13 +1333,15 @@ class ProjectStore:
                             labels = chart_json.get("data", {}).get("labels", []) if isinstance(chart_json.get("data"), dict) else []
                             data_points = len(labels) if isinstance(labels, list) else 0
                         except Exception:
-                            pass
+                            chart_json = None
+                    png = entry / "chart.png"
                     outputs.append({
                         "dir": entry.name,
                         "chart_type": chart_type or "unknown",
                         "data_points": data_points,
-                        "html_path": str(entry / "index.html"),
-                        "relative_url": f"/projects/{project['folder']}/outputs/{entry.name}/index.html",
+                        "chart_json": chart_json,  # rendered inline (OpenUI Chart)
+                        "image_url": f"/projects/{project['folder']}/outputs/{entry.name}/chart.png" if png.is_file() else None,
+                        "png_path": str(png) if png.is_file() else None,
                         "created_at": entry.name.replace("chart_", "").replace("_", ":"),
                     })
             return outputs

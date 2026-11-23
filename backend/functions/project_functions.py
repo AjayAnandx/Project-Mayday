@@ -420,12 +420,11 @@ def generate_project_chart(name: str = "", chart_type: str = "auto", metric: str
     result = _gen_project_chart(project_obj["id"], chart_type, metric)
     if "error" in result:
         return f"Error: {result['error']}"
-    url = result.get("relative_url", "")
-    return json.dumps({
-        "message": f"**{result['chart_type'].title()} chart** generated for project '{project_obj['name']}' from {result['data_points']} data points.",
-        "artifact": {
-            "url": url,
-            "title": f"{project_obj['name']} — {result['chart_type'].title()} Chart",
-        },
+    payload = {
+        "message": f"**{result['chart_type'].title()} chart** generated for project '{project_obj['name']}' "
+                   f"from {result['data_points']} data points (shown inline in the chat).",
         "ui": chart_from_chartjs(result.get("chart_json") or {}, f"{project_obj['name']} — {result['chart_type'].title()} chart"),
-    })
+    }
+    if result.get("png_path"):
+        payload["file_path"] = result["png_path"]
+    return json.dumps(payload)

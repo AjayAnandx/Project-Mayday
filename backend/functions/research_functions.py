@@ -215,19 +215,29 @@ def list_research_outputs(topic: str) -> str:
 
     lines = [f"Outputs for '{topic}' ({len(charts)} charts, {len(others)} other files):"]
     for o in charts:
-        lines.append(
-            f"  - {o['chart_type']} chart ({o.get('data_points', '?')} points) — {o.get('relative_url', '')} "
-            f"[generated {o.get('created_at', '?')}]"
-        )
+        lines.append(f"  - {o['chart_type']} chart ({o.get('data_points', '?')} points) [generated {o.get('created_at', '?')}]")
     for o in others:
         lines.append(f"  - {o.get('kind', 'file')}: {o.get('filename', '')} — {o.get('relative_url', '')}")
 
-    payload = {"message": "\n".join(lines), "charts": charts, "outputs": others}
-    if charts and charts[0].get("relative_url"):
-        payload["artifact"] = {
-            "url": charts[0]["relative_url"],
-            "title": f"{topic} — {charts[0]['chart_type']} chart",
-        }
+    payload: dict = {"message": "\n".join(lines),
+                     "charts": [{k: v for k, v in c.items() if k != "chart_json"} for c in charts],
+                     "outputs": others}
+    # Re-show the newest chart inline, plus download cards for reports/data files.
+    from backend.core import openui_builder as ob
+    spec = ob.Spec()
+    kids = []
+    latest = charts[0] if charts else None
+    if latest and latest.get("chart_json"):
+        title = f"{topic} — {latest['chart_type']} chart"
+        kids.append(spec.chart(*ob.chart_args(latest["chart_json"], title)))
+        if latest.get("png_path"):
+            payload["file_path"] = latest["png_path"]
+    for o in others[:6]:
+        if o.get("relative_url"):
+            fmt = (o.get("filename") or "").rsplit(".", 1)[-1] or "file"
+            kids.append(spec.download(o.get("filename") or o.get("kind", "file"), o["relative_url"], fmt))
+    if kids:
+        payload["ui"] = ob.payload(spec, kids, f"{topic} outputs", payload["message"])
     return json.dumps(payload)
 
 
@@ -345,12 +355,11 @@ def generate_chart(topic: str, chart_type: str = "auto", metric: str | None = No
     result = _generate_chart(topic, chart_type, metric)
     if "error" in result:
         return f"Error: {result['error']}"
-    url = result.get("relative_url", "")
-    return json.dumps({
-        "message": f"**{result['chart_type'].title()} chart** generated from {result['data_points']} data points.",
-        "artifact": {
-            "url": url,
-            "title": f"{topic} — {chart_type.title()} Chart",
-        },
+    payload = {
+        "message": f"**{result['chart_type'].title()} chart** generated from {result['data_points']} data points "
+                   "(shown inline in the chat).",
         "ui": chart_from_chartjs(result.get("chart_json") or {}, f"{topic} — {result['chart_type'].title()} chart"),
-    })
+    }
+    if result.get("png_path"):
+        payload["file_path"] = result["png_path"]  # Telegram sends it as a photo
+    return json.dumps(payload)

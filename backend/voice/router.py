@@ -288,7 +288,9 @@ def _new_realtime_state() -> dict:
     """
     return {"transcript": "", "worker_ctx": None, "speaking": False,
             "last_assistant": "", "echo_dropped": 0,
-            "worker_jobs": {}, "worker_tasks": {}, "job_seq": 0}
+            "worker_jobs": {}, "worker_tasks": {}, "job_seq": 0,
+            # Brain: one id per voice session (turn signals, lessons, tool log)
+            "session_id": "voice:" + uuid.uuid4().hex[:10], "user_history": []}
 
 
 MAX_WORKER_JOBS = 3
@@ -313,11 +315,39 @@ async def _handle_transcript_completed(ws, state: dict, transcript: str) -> bool
             pass
         return False
     state["transcript"] = text[-2000:]
+    _brain_voice_turn(state, text)
     try:
         await ws.send_json({"type": "user_transcript", "text": text})
     except Exception:
         pass
     return True
+
+
+def _brain_voice_turn(state: dict, text: str) -> None:
+    """Brain V3: a spoken turn feeds the same brain path as chat/Telegram — turn signals,
+    frustration -> lessons, and evidence-checked capture — in the background."""
+    try:
+        import asyncio as _asyncio
+        from backend.api.chat import _background_remember
+        from backend.assistant.llm_client import get_worker_client
+        history = state.setdefault("user_history", [])
+        _asyncio.get_running_loop().create_task(_background_remember(
+            get_worker_client(), text, state.get("session_id") or "voice",
+            previous_assistant=state.get("last_assistant", ""),
+            recent_user_texts=list(history[-3:]), channel="voice"))
+        history.append(text[:600])
+        del history[:-6]
+    except Exception as e:
+        logger.debug("brain voice turn failed: %s", e)
+
+
+def _brain_voice_tool(state: dict, name: str) -> None:
+    """Log inline realtime tool calls to the brain tool_log (routines, tool stats)."""
+    try:
+        from backend.brain.tools import log_turn
+        log_turn(state.get("session_id") or "voice", "voice", state.get("transcript", ""), [], [name])
+    except Exception:
+        pass
 
 
 def _note_upstream_event(state: dict, event: dict) -> None:
@@ -538,6 +568,7 @@ async def _handle_realtime_tool_event(oai_ws, notify_ws, state: dict, event: dic
                 result = research_status_voice((args or {}).get("topic", ""))
             else:
                 result = await dispatch_call(name, args or {})
+            _brain_voice_tool(state, name)
         except Exception as e:
             result = f"Error executing {name}: {e}"
         if isinstance(result, str) and len(result) > 8000:
@@ -913,6 +944,7 @@ async def realtime_sideband(ws: WebSocket):
                                 call_id, state["echo_dropped"], transcript[:120])
                     continue
                 state["transcript"] = transcript[-2000:]
+                _brain_voice_turn(state, transcript)
                 continue
             if etype == "response.function_call_arguments.done":
                 await _handle_realtime_tool_event(oai_ws, null_browser, state, event)

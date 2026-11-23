@@ -6472,11 +6472,17 @@ Then check:
 - Weekly self-evaluation report: one digest section, "How Mayday did this week" (top accepted types, what it learned, what it stopped doing).
 - Also add a **daily worker-call ceiling** (`brain.proactive.worker_calls_per_day`, planned in BrainV3 §12 but not enforced yet).
 
-**c) Known follow-ups noticed during P8–P14**
-- `planner_digest.build_digest` marks "Mayday suggests" items as sent even on a preview; add a `mark=False` flag for previews.
-- About 50 tool descriptions (sandbox / Playwright / design) are still one-liners; rewrite the ones the tool log shows being chosen wrongly.
-- The real-time voice path (`realtime_session.py`) doesn't use the P5 tool planner yet.
-- `conversations/` holds scripted ZZTEST smoke-test traffic and many empty conversations (19 Nov). They are skipped by the brain (`brain.reflection.skip_pattern`) but still show up in search; deleting them is the user's decision.
-- The DSPy tests fail only because `dspy` isn't installed (`backend/test_dspy_bridge.py`).
+**c) Follow-ups from P8–P14 — all FIXED (2026-11-20)**
+- [x] **Digest preview:** `build_digest(kind, mark=False)` for previews; `GET /api/planner/digest` no longer consumes queued "Mayday suggests" items (only a real send marks them). Test: `test_digest_preview_does_not_consume_items`.
+- [x] **Tool descriptions:** 50 more one-line descriptions rewritten as use when / don't use when in `backend/brain/tool_descriptions.py` (screenshots, system/files, projects/sandbox, design/components/visual testing, PDFs/data, Gmail labels, maps, plan_snooze, Playwright). 2 short but clear ones remain. Eval unchanged (tool choice 27/27; tools sent 24.9 → 24.3).
+- [x] **Live voice:**
+  - Spoken turns now go through the brain like chat and Telegram (`_brain_voice_turn` in `backend/voice/router.py`): turn signals, frustration → lessons, evidence-checked capture, one `session_id` per voice session.
+  - Inline realtime tool calls are logged to `tool_log`.
+  - Heavy voice requests already ran through `_run_engine`, so they get the P5 tool planner.
+  - Test: `test_voice_turns_feed_the_brain`.
+- [x] **conversations/ cleanup:** 1,330 deleted through the backend API (1,284 empty + 46 scripted ZZTEST); 456 real ones kept. Backup: `backups/conversations-removed-20261120-211414.json` (full content of everything removed) plus `backups/conversations-full-*` (71/75 day files; 4 are unreadable by the user account, a Windows ACL issue). `backups/` is gitignored.
+- [x] **Root cause of the empty conversations:** every WebSocket connect (page load, 3 s reconnects) and every "New chat" created a conversation immediately. Now `ConversationManager.ensure()` creates it on the first message and `reset()` handles New chat. Test: `backend/test_conversation_lazy.py`.
+- [x] **DSPy tests:** they skip with a clear reason when the optional `dspy-ai` isn't installed. To turn the DSPy feature on: `pip install dspy-ai`, then re-run `test_dspy_bridge.py`. Watch for `openai`/`litellm` version changes.
+- Full suite: **566 passed, 2 skipped, 0 failed**.
 
 **Exit criteria:** the proactive suite runs nightly with a baseline recorded, and the Health view shows all metrics above from live data.

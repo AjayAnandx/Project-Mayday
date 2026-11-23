@@ -276,9 +276,13 @@ export function useBackendVoice({ sendMessage }: UseVoiceOptions) {
   }, [speakSentence, startRecognition])
 
   const processTtsTokens = useCallback((text: string) => {
-    ttsTextRef.current += text
+    // Code blocks (incl. ```openui cards) are never spoken: drop closed ones and don't
+    // split sentences inside one that is still open, or its lines would be read aloud.
+    ttsTextRef.current = (ttsTextRef.current + text).replace(/```[\s\S]*?```/g, ' ')
     while (true) {
-      const m = ttsTextRef.current.match(SENTENCE_RE)
+      const fence = ttsTextRef.current.indexOf('```')
+      const speakable = fence >= 0 ? ttsTextRef.current.slice(0, fence) : ttsTextRef.current
+      const m = speakable.match(SENTENCE_RE)
       if (!m) break
       const sentence = stripMarkdown(m[0].trim())
       ttsTextRef.current = ttsTextRef.current.slice(m[0].length)
@@ -295,7 +299,7 @@ export function useBackendVoice({ sendMessage }: UseVoiceOptions) {
   }, [speakNextSentence, stopRecognition])
 
   const flushTtsBuffer = useCallback(() => {
-    const remaining = stripMarkdown(ttsTextRef.current.trim())
+    const remaining = stripMarkdown(ttsTextRef.current.replace(/```[\s\S]*$/, '').trim())
     ttsTextRef.current = ''
     if (remaining && stateRef.current !== 'idle') {
       ttsQueueRef.current.push(remaining)

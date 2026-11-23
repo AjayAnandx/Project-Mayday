@@ -54,7 +54,7 @@ def export_dataset_pdf(topic: str, store_type: str = "research", filename: str |
 
     Columns: # / Label / Value / Unit / Confidence / Source  (same style as
     report_generator._pdf_section table). Supports both stores via store_type.
-    Returns JSON with ``pdf_path`` / ``artifact`` so Telegram sender can send it.
+    Returns JSON with ``pdf_path``/``files`` (Telegram) and a ``ui`` download card (web chat).
     """
     dps, err = _get_data_points(topic, store_type=store_type)
     if err:
@@ -121,10 +121,11 @@ def export_dataset_pdf(topic: str, store_type: str = "research", filename: str |
     path = udir / file_id
     pdf.output(str(path))
     url = f"/uploads/{file_id}"
+    from backend.core.openui_builder import download_ui
     return json.dumps({
         "message": f"Exported **{len(dps)}** rows from '{topic}' ({store_type}) to PDF (`{file_id}`).",
         "pdf_path": str(path),
-        "artifact": {"url": url, "title": base},
+        "ui": download_ui(base, url, "pdf"),
         "files": [{"format": "pdf", "file_id": file_id, "name": base, "url": url, "path": str(path)}],
     })
 
@@ -134,8 +135,7 @@ def export_research_dataset(topic: str, filename: str | None = None) -> str:
 
     Reconstructs tidy long-format rows (category / period / value / unit) by
     reversing the 'series | time' label encoding used when data was stored.
-    Returns a JSON string with an `artifact` entry so the chat UI shows a
-    downloadable file (it will NOT auto-open — only charts auto-open).
+    Returns JSON with a ``ui`` download card (web chat) and ``files`` (Telegram /csv).
     """
     store = get_research_store()
     project = store._get_by_topic(topic)
@@ -175,12 +175,13 @@ def export_research_dataset(topic: str, filename: str | None = None) -> str:
             writer.writerow(r)
 
     url = f"/uploads/{file_id}"
+    from backend.core.openui_builder import download_ui
     return json.dumps({
         "message": (
-            f"Exported **{len(rows)}** rows from '{topic}' to CSV (`{file_id}`). "
-            f"The dataset is now available in the Data Import panel and downloadable at {url}."
+            f"Exported **{len(rows)}** rows from '{topic}' to CSV (`{file_id}`); "
+            "a download card is shown in the chat and the file is in the Data Import panel."
         ),
-        "artifact": {"url": url, "title": base},
+        "ui": download_ui(base, url, "csv"),
         "files": [{
             "format": "csv",
             "file_id": file_id,

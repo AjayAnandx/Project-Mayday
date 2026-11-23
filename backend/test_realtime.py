@@ -540,3 +540,26 @@ def test_worker_announce_marks_done_and_cancelled(cfg, monkeypatch):
     assert st["worker_jobs"]["w9"]["result"]["hint"]
     assert any("response.create" in m for m in oai.sent)
     assert any("humanize" in m.lower() for m in oai.sent)
+
+
+def test_voice_turns_feed_the_brain(monkeypatch):
+    """Spoken turns go through the same brain path as chat (capture, signals, lessons)."""
+    import asyncio
+    import importlib
+    vr = importlib.import_module("backend.voice.router")
+    calls = []
+
+    async def fake_remember(llm, text, conv_id, previous_assistant="", recent_user_texts=None, channel="chat"):
+        calls.append((text, conv_id, list(recent_user_texts or []), channel))
+    monkeypatch.setattr("backend.api.chat._background_remember", fake_remember)
+
+    async def run():
+        state = vr._new_realtime_state()
+        vr._brain_voice_turn(state, "I'm allergic to peanuts")
+        vr._brain_voice_turn(state, "and my sister's birthday is March 14")
+        await asyncio.sleep(0)
+        return state
+    state = asyncio.run(run())
+    assert [c[3] for c in calls] == ["voice", "voice"]
+    assert calls[0][1] == state["session_id"] and calls[0][1].startswith("voice:")
+    assert calls[1][2] == ["I'm allergic to peanuts"]          # previous spoken turn is context

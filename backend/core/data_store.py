@@ -165,7 +165,11 @@ class DataStore:
         with self._lock:
             if self._conv_text_idx_built:
                 return
-            for entry in self._conv_idx.values():
+            # The id index is otherwise only loaded by list/create; without this a fresh
+            # process indexes zero conversations and then marks the index as built.
+            if not self._conv_idx:
+                self._load_index()
+            for entry in list(self._conv_idx.values()):
                 conv = self.get_conversation(entry["id"])
                 if conv:
                     self._index_conversation(conv)
@@ -540,11 +544,37 @@ class DataStore:
 
     def get_recent_messages(self, conversation_id: str, limit: int = 20) -> list[dict]:
         """Model context. Inline OpenUI specs (``ui``) stay in storage for the UI but are
-        replaced by a short note here, so they don't cost tokens on every later turn."""
+        replaced by a short note here, so they don't cost tokens on every later turn.
+
+        The window never starts mid tool block: a ``role: tool`` first entry would
+        leave its parent assistant ``tool_calls`` turn outside the window, which
+        OpenAI-compatible providers reject with HTTP 400."""
         conv = self.get_conversation(conversation_id)
         if conv:
-            return [_without_ui(m) for m in conv["messages"][-limit:]]
+            messages = conv["messages"]
+            start = _include_tool_parent(messages, max(0, len(messages) - limit))
+            return [_without_ui(m) for m in messages[start:]]
         return []
+
+
+def _include_tool_parent(messages: list[dict], start: int) -> int:
+    """Move ``start`` back so the window never begins on an orphan ``tool`` reply.
+
+    Bounded scan (64 messages) so corrupt history can't walk the whole file.
+    """
+    if start <= 0 or messages[start].get("role") != "tool":
+        return start
+    wanted = messages[start].get("tool_call_id")
+    if not wanted:
+        return start
+    for i in range(start - 1, max(0, start - 64) - 1, -1):
+        msg = messages[i]
+        if msg.get("role") != "assistant":
+            continue
+        for tc in msg.get("tool_calls") or []:
+            if isinstance(tc, dict) and tc.get("id") == wanted:
+                return i
+    return start
 
 
 def _without_ui(msg: dict) -> dict:
@@ -558,7 +588,9 @@ def _without_ui(msg: dict) -> dict:
     if not isinstance(data, dict) or not isinstance(data.get("ui"), dict):
         return msg
     title = data["ui"].get("title") or "result"
-    data = {k: v for k, v in data.items() if k != "ui"}
+    # The card replaces the page artifact in chat; without its URL the model stops
+    # answering "view it here" with a link to the old page.
+    data = {k: v for k, v in data.items() if k not in ("ui", "artifact")}
     data["shown_to_user"] = (f"inline card: {title}. The user already sees this card; do not repeat its "
                              "contents. Reply with at most one or two sentences of takeaway or next step.")
     return {**msg, "content": json.dumps(data, ensure_ascii=False)}

@@ -12,10 +12,9 @@ export interface ChatMessage {
   voice_content?: string
   tool_name?: string
   image_url?: string
-  artifact_url?: string
-  artifact_title?: string
-  open_in_new_tab?: boolean
   ui?: UiPayload
+  /** Assistant text still arriving token by token (cleared by `final` / `done`). */
+  streaming?: boolean
 }
 
 export interface PendingSkill {
@@ -81,13 +80,47 @@ export function useChat() {
     })
   }, [])
 
+  /** A streamed delta: extend the live assistant message, or start one. */
+  const appendDelta = useCallback((text: string) => {
+    setMessages((prev) => {
+      const last = prev[prev.length - 1]
+      if (last?.role === 'assistant' && last.streaming) {
+        return [...prev.slice(0, -1), { ...last, content: last.content + text }]
+      }
+      const id = nextId()
+      currentAssistantId.current = id
+      return [...prev, { id, role: 'assistant', content: text, streaming: true }]
+    })
+  }, [])
+
+  /** The exact text of a streamed call: replaces the live message (or adds one if nothing streamed). */
+  const finalizeAssistant = useCallback((text: string, voiceContent?: string) => {
+    setMessages((prev) => {
+      const last = prev[prev.length - 1]
+      if (last?.role === 'assistant' && last.streaming) {
+        return [...prev.slice(0, -1), { ...last, content: text, voice_content: voiceContent, streaming: false }]
+      }
+      if (!text) return prev
+      return [...prev, { id: nextId(), role: 'assistant', content: text, voice_content: voiceContent }]
+    })
+  }, [])
+
+  const closeStreaming = useCallback(() => {
+    setMessages(prev => prev.some(m => m.streaming) ? prev.map(m => m.streaming ? { ...m, streaming: false } : m) : prev)
+  }, [])
+
   // Shared server-message handler: used by /ws/chat AND by realtime worker
   // progress events forwarded over the realtime socket (ingestEvent).
   const handleServerMessage = useCallback((data: WsResponse) => {
     switch (data.type) {
       case 'token':
         setStreaming(true)
-        appendToAssistant(data.content || '', data.voice_content)
+        if (data.stream) appendDelta(data.content || '')
+        else appendToAssistant(data.content || '', data.voice_content)
+        break
+      case 'final':
+        setStreaming(true)
+        finalizeAssistant(data.content || '', data.voice_content)
         break
       case 'tool_call':
         addMessage({
@@ -96,29 +129,18 @@ export function useChat() {
           content: data.result || '',
           tool_name: data.name,
           image_url: data.image_url,
-          artifact_url: data.artifact_url,
-          artifact_title: data.artifact_title,
-          open_in_new_tab: data.open_in_new_tab,
           ui: data.ui,
         })
         setToolCallCount((c) => c + 1)
-        // A tool with an inline OpenUI card shows it in the chat; its page artifact (if any)
-        // stays available from the card instead of auto-opening.
-        if (data.artifact_url && !data.ui) {
-          window.dispatchEvent(new CustomEvent('open-artifact', {
-            detail: { url: data.artifact_url, title: data.artifact_title || 'Artifact' },
-          }))
-        }
-        if (data.open_in_new_tab && data.artifact_url && !data.ui) {
-          window.open(data.artifact_url, '_blank')
-        }
         break
       case 'done':
         setStreaming(false)
+        closeStreaming()
         currentAssistantId.current = null
         markAssistantDone()
         break
       case 'error':
+        closeStreaming()
         addMessage({ id: nextId(), role: 'assistant', content: `Error: ${data.content}` })
         setStreaming(false)
         break
@@ -154,7 +176,7 @@ export function useChat() {
         window.dispatchEvent(new CustomEvent('mayday-music', { detail: data }))
         break
     }
-  }, [addMessage, appendToAssistant])
+  }, [addMessage, appendToAssistant, appendDelta, finalizeAssistant, closeStreaming])
 
   // Ingest engine events arriving over another socket (realtime worker progress).
   const ingestEvent = useCallback((data: WsResponse) => {

@@ -557,7 +557,7 @@ LOCAL_TOOL_DEFINITIONS = [
                     "relation": {"type": "string", "description": "Relationship type (e.g. prefers, mentions, relates_to)"},
                     "value": {"type": "string", "description": "The object value or entity"},
                     "context": {"type": "string", "description": "Optional context for disambiguation"},
-                    "node_type": {"type": "string", "description": "Node type for the entity (concept, personality, project, tag, date). Default: concept"},
+                    "node_type": {"type": "string", "description": "Node type for the entity (person, concept, personality, project, tag, date). Use person for people. Default: concept"},
                 },
                 "required": ["entity", "relation", "value"],
             },
@@ -581,7 +581,7 @@ LOCAL_TOOL_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "recall_entity",
-            "description": "Get all stored info about a specific entity by name or entity",
+            "description": "Get all stored info about a person or thing (details, relationships, linked conversations). Accepts first name, full name or nickname",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -611,11 +611,11 @@ LOCAL_TOOL_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "delete_entity",
-            "description": "Set an entity status to scraped in the graph by name or entity",
+            "description": "Remove a person or thing from memory by name (re-adding it later restores it)",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "Exact name of the entity to scrap"},
+                    "name": {"type": "string", "description": "Name of the person or thing to remove"},
                     "entity": {"type": "string", "description": "Same as name (alias)"},
                 },
             },
@@ -1855,7 +1855,7 @@ LOCAL_TOOL_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "generate_chart",
-            "description": "Generate an interactive chart (bar/pie/line) from collected data points. Opens in preview window.",
+            "description": "Generate an interactive chart (bar/pie/line) from collected data points. It is shown inline in the chat as a chart card (and sent as an image on Telegram).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1961,7 +1961,7 @@ LOCAL_TOOL_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "list_research_outputs",
-            "description": "List all charts ever generated for a research topic, with their URLs. Use when the user asks to re-open or re-display a previously created chart ('show me that chart again'). Returns the newest chart as an openable artifact.",
+            "description": "List all charts and files generated for a research topic. Use when the user asks to re-display a previously created chart ('show me that chart again'): the newest chart is re-shown inline as a chart card, with download cards for reports/data files.",
             "parameters": {
                 "type": "object",
                 "properties": {

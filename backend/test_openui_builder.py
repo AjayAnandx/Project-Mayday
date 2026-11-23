@@ -62,7 +62,70 @@ def _all_specs():
         {"name": "approval", "lang": ob.approval_ui("build", NASTY)["lang"]},
         {"name": "download", "lang": ob.download_ui("D", "/u/x.csv", "csv", NASTY)["lang"]},
         {"name": "research", "lang": ob.research_run_ui(record, run)["lang"]},
+        *[{"name": e["name"], "lang": e["lang"]} for e in ob.CARD_EXAMPLES],  # what the model is taught
+        {"name": "every-component", "lang": EVERY_COMPONENT},
     ]
+
+
+# One program that uses every component in the library, so a schema change that breaks any of
+# them (or the containers' nesting rules) fails the contract test.
+EVERY_COMPONENT = "\n".join([
+    'root = Stack([hero, tabs, acc, grid, card])',
+    'hero = Hero("Goa trip", "3 days", "https://example.com/goa.jpg")',
+    'tabs = Tabs([{"label": "Overview", "children": [t, kv, badges]}, {"label": "Data", "children": [mr, ch, tb]}])',
+    't = Text("**Hi** there")',
+    'kv = KeyValue([["Area", "North Goa"], ["Season", "Nov-Feb"]], "Facts")',
+    'badges = Badges(["Beach", "Food"], "green")',
+    'mr = MetricRow([m1])',
+    'm1 = Metric("Rain", "12 mm", "low", [3, 5, 2])',
+    'ch = Chart("donut", "Spend", ["Stay", "Food"], [{"name": "₹", "values": [6000, 3000]}])',
+    'tb = Table(["A", "B"], [["1", "[x](https://x.org)"]])',
+    'acc = Accordion([{"label": "More", "children": [steps, tl, callout, code, quote, prog]}])',
+    'steps = Steps([{"title": "Book", "detail": "early"}])',
+    'tl = Timeline([{"when": "Day 1", "title": "Arrive"}])',
+    'callout = Callout("warning", "Monsoon", "Heads up")',
+    'code = Code("python", "print(1)")',
+    'quote = Quote("Go", "Me")',
+    'prog = Progress("Budget used", 60)',
+    'grid = Grid(2, [c1, img, gal, wx, pl])',
+    'c1 = Card("Stay", [items])',
+    'items = Items([it])',
+    'it = Item("Villa", "Anjuna", ["Pool"], "₹9,000", "https://x.org", "https://x.org/a.jpg")',
+    'img = Image("https://x.org/a.jpg", "a", "cap")',
+    'gal = Gallery(["https://x.org/a.jpg", "https://x.org/b.jpg"])',
+    'wx = Weather("Goa", "30°C", "Sunny", "32°C", "25°C", ["UV 9"], [{"day": "Sat", "condition": "Rain", "high": "29°"}])',
+    'pl = Place("Fisherman\'s Wharf", "Cavelossim", 4.5, "https://x.org/f.jpg", "https://maps.google.com", ["Open now"])',
+    'card = Card("Plan", [qr, form, cl, rt, cmp, ev, tk, ps, em, tr, src, dl, acts])',
+    'qr = QuickReplies(["More", "Less"])',
+    'form = Form("Details", [{"name": "d", "label": "Dates", "type": "date"}, {"name": "v", "label": "Vibe", "type": "select", "options": ["A", "B"]}], "Go")',
+    'cl = Checklist([{"text": "Sunscreen", "done": true}], "Pack")',
+    'rt = Rating(4.6, 5, "Guests", "212")',
+    'cmp = Compare([{"name": "A", "pros": ["x"]}, {"name": "B", "cons": ["y"]}], 1)',
+    'ev = EventCard("Flight", "Fri 7 am", "MAA")',
+    'tk = TaskCard("Pack", "Thu", "p2")',
+    'ps = Person("Asha Rao", "Host", "", "asha@example.com")',
+    'em = EmailPreview("Airline", "Your ticket", "PNR ABC", "Today", true)',
+    'tr = Track("Song", "Artist", "", "3:20")',
+    'src = SourceList([{"n": 1, "title": "Guide", "url": "https://x.org", "tier": "secondary"}])',
+    'dl = Download("Itinerary", "/uploads/i.pdf", "pdf")',
+    'acts = Actions([b1, b2])',
+    'b1 = Button("Open", @OpenUrl("https://x.org"))',
+    'b2 = Button("Ask", @ToAssistant("more"), "secondary")',
+])
+
+
+@pytest.mark.skipif(not shutil.which("node") or not (FRONTEND / "node_modules/@openuidev").exists(),
+                    reason="node or frontend deps not installed")
+def test_generated_prompt_is_current():
+    """backend/core/openui_prompt.md must match the library + examples (run `npm run openui:prompt`)."""
+    proc = subprocess.run(["node", "scripts/openui-prompt.mjs", "--check"], cwd=FRONTEND,
+                          capture_output=True, text=True, encoding="utf-8", timeout=120)
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+
+
+def test_card_guide_is_generated_prompt():
+    guide = ob.card_guide()
+    assert "openui-lang" in guide and "Weather(" in guide and "GENERATED" not in guide
 
 
 @pytest.mark.skipif(not shutil.which("node") or not (FRONTEND / "node_modules/@openuidev").exists(),
@@ -83,10 +146,13 @@ def test_contract_with_real_parser(tmp_path):
 
 def test_model_context_strips_ui_but_storage_keeps_it():
     from backend.core.data_store import _without_ui
-    raw = json.dumps({"message": "Chart ready", "ui": ob.chart_from_chartjs(_chartjs(), "G")})
+    raw = json.dumps({"message": "Chart ready", "ui": ob.chart_from_chartjs(_chartjs(), "G"),
+                      "artifact": {"url": "/research/x/chart/index.html", "title": "G"}})
     m = _without_ui({"role": "tool", "content": raw, "tool_call_id": "t1"})
     data = json.loads(m["content"])
     assert "ui" not in data and data["message"] == "Chart ready" and data["shown_to_user"].startswith("inline card: G.")
+    # the old page link is hidden from the model so it stops replying "view it here"
+    assert "artifact" not in data and "/research/x/chart" not in m["content"]
     assert m["tool_call_id"] == "t1"
     assert _without_ui({"role": "assistant", "content": raw})["content"] == raw   # only tool messages
     assert _without_ui({"role": "tool", "content": "plain text"})["content"] == "plain text"

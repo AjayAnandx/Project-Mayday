@@ -32,6 +32,11 @@ def _fmt_search_results(data: dict, limit: int) -> str:
         lines.append(f"URL: {r.get('url', '')}")
         lines.append(f"Published: {r.get('publishedDate') or r.get('published', '') or 'N/A'}")
         lines.append(f"Author: {r.get('author', 'N/A')}")
+        # The page's preview image (og:image). The web chat's UI cards may show it; the model is
+        # told to use only image URLs that appear here, never invented ones.
+        image = r.get("image")
+        if isinstance(image, str) and image.startswith("https://"):
+            lines.append(f"Image: {image}")
         highlights = r.get("highlights", []) or []
         if highlights:
             lines.append("Highlights:")

@@ -6,8 +6,7 @@ import type { Project } from '../types/project'
 export interface ChartResult {
   chart_type: string
   data_points: number
-  relative_url?: string
-  url?: string
+  chart_json?: import('../openui/chartData').ChartJson | null
   title?: string
 }
 
@@ -82,7 +81,7 @@ export function useDataAnalysis() {
     return {
       chart_type: res.chart_type,
       data_points: res.data_points,
-      relative_url: res.relative_url || res.url,
+      chart_json: res.chart_json,
       title: res.title,
     }
   }, [])
@@ -92,7 +91,7 @@ export function useDataAnalysis() {
     return {
       chart_type: res.chart_type,
       data_points: res.data_points,
-      relative_url: res.relative_url || res.url,
+      chart_json: res.chart_json,
       title: res.title,
     }
   }, [])

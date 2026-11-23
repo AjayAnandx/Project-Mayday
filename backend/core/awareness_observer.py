@@ -273,6 +273,8 @@ def _ensure_person_node(value: str, relation_type: str = "relation") -> bool:
     norm = re.sub(r"\s+", " ", value.strip().lower())
     existing = kg.get_node_by_label(f"person:{norm}")
     if existing is not None:
+        if existing.get("properties", {}).get("status") == "scraped":
+            kg.set_status_by_id(existing["id"], "active")  # re-added after a delete
         return False
     pnode_id = kg.add_node("person", f"person:{norm}", {
         "name": value,

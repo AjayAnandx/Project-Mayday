@@ -64,3 +64,6 @@ brain_sensor.token
 # runtime artifacts (screenshots of chats, live gate state)
 .playwright-mcp/
 approval_gates.json
+
+# local data backups
+backups/

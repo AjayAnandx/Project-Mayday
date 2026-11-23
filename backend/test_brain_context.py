@@ -47,7 +47,8 @@ def test_pronoun_resolved_from_recent_messages():
 def test_alias_resolution():
     _seed()
     k = kg()
-    k._store.set_alias("kr", k.get_node_by_label("Kiran Rao")["id"])
+    from backend.memory.memory_tools import resolve_entity
+    k._store.set_alias("kr", resolve_entity(k, "Kiran Rao")["id"])
     assert "Bengaluru" in ctx.retrieve("where does kr live")
 
 

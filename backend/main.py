@@ -27,6 +27,14 @@ async def lifespan(app: FastAPI):
     from backend.core.data_store import get_store
     get_store()
     logger.info("Data store initialized")
+    # Person <-> conversation links: new people get linked to their past chats in the
+    # background; people that existed before get a one-time link-up (meta flag).
+    try:
+        from backend.memory import person_links
+        person_links.register()
+        person_links.backfill_once_async()
+    except Exception as _e:
+        logger.warning("person_links setup failed: %s", _e)
     # Music stack version probe (log-only, never blocks startup)
     try:
         import subprocess as _sp

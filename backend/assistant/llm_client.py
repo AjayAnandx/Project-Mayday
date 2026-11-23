@@ -255,6 +255,94 @@ class LLMClient:
 
         return _parse_tool_call_text(content)
 
+    def chat_streaming(self, messages: list[dict], tools: list[dict] | None = None,
+                       tool_choice: str | None = None, on_delta=None,
+                       max_tokens: int | None = None, temperature: float | None = None
+                       ) -> tuple[str | None, list[dict] | None]:
+        """One chat turn over SSE, calling ``on_delta(text)`` for each text chunk as it arrives.
+
+        Returns ``(content, tool_calls)`` exactly like ``extract_response`` on a non-streamed
+        call. Text and tool-call deltas are accumulated (tool calls by ``index``). Streaming
+        uses the primary provider only; on ANY failure it falls back to the normal
+        ``chat()`` (with its provider chain) — the caller then replaces whatever partial text
+        it showed with the returned content, so a failed stream never loses the answer.
+        """
+        from backend.assistant.providers.router import _ollama_cloud_sem
+        body_tools = tools if tools is not None else []
+        spec = self._spec
+        content_parts: list[str] = []
+        calls: dict[int, dict] = {}
+        try:
+            spec.check_ready()
+            body = spec.build_body(messages, body_tools, tool_choice, max_tokens, temperature, True)
+            headers = spec.build_headers()
+
+            def _run():
+                with self._http.stream("POST", spec.endpoint, json=body, headers=headers) as resp:
+                    resp.raise_for_status()
+                    for raw in resp.iter_lines():
+                        line = raw.encode() if isinstance(raw, str) else raw
+                        if not line or line.startswith(b":"):
+                            continue
+                        if not line.startswith(b"data: "):
+                            continue
+                        payload = line[6:].strip()
+                        if payload == b"[DONE]":
+                            break
+                        try:
+                            data = json.loads(payload)
+                        except (json.JSONDecodeError, ValueError):
+                            continue
+                        if isinstance(data, dict) and data.get("error"):
+                            err = data["error"]
+                            msg = (err.get("message") if isinstance(err, dict) else str(err)) or "mid-stream error"
+                            raise ProviderError(spec.name, f"mid-stream error: {msg}", None, "mid_stream")
+                        choices = data.get("choices") if isinstance(data, dict) else None
+                        if not choices:
+                            continue
+                        delta = choices[0].get("delta") or {}
+                        text = delta.get("content")
+                        if text:
+                            content_parts.append(text)
+                            if on_delta:
+                                on_delta(text)
+                        for tc in delta.get("tool_calls") or []:
+                            idx = tc.get("index", len(calls))
+                            slot = calls.setdefault(idx, {"id": "", "type": "function",
+                                                         "function": {"name": "", "arguments": ""}})
+                            if tc.get("id"):
+                                slot["id"] = tc["id"]
+                            fn = tc.get("function") or {}
+                            if fn.get("name"):
+                                slot["function"]["name"] += fn["name"]
+                            if fn.get("arguments"):
+                                args = fn["arguments"]
+                                slot["function"]["arguments"] += args if isinstance(args, str) else json.dumps(args)
+
+            if spec.name == "ollama_cloud":
+                with _ollama_cloud_sem:
+                    _run()
+            else:
+                _run()
+        except Exception as e:
+            logger.warning("Streaming %s failed (%s) — falling back to a normal call", spec.name, e)
+            resp = self.chat(messages, stream=False, tools=body_tools, tool_choice=tool_choice,
+                             max_tokens=max_tokens, temperature=temperature)
+            resp.raise_for_status()
+            return self.extract_response(resp)
+
+        self.last_fallbacks = []
+        self.last_provider = spec.name
+        content = "".join(content_parts) or None
+        tool_calls = [c for _, c in sorted(calls.items()) if c["function"]["name"]]
+        for i, c in enumerate(tool_calls):
+            c["id"] = c["id"] or f"call_stream_{i}"
+        logger.info("LLM %s (stream) model=%s: tools_sent=%d content_chars=%d tool_calls=%d",
+                    spec.name, getattr(self, "model", "?"), len(body_tools), len(content or ""), len(tool_calls))
+        if tool_calls:
+            return content, tool_calls
+        return _parse_tool_call_text(content)
+
     def extract_stream_chunk(self, line: bytes) -> tuple[str | None, list[dict] | None, bool]:
         # OpenRouter SSE keep-alive comments (": OPENROUTER PROCESSING") — skip.
         if line.startswith(b":"):

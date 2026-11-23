@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import {
-  ArrowUp, CalendarCheck, FileText, Hourglass, Inbox, Mic, Plus, Sparkles, Sun, Upload,
+  ArrowDown, ArrowUp, CalendarCheck, FileText, Hourglass, Inbox, Mic, Plus, Sparkles, Sun, Upload,
 } from 'lucide-react'
 import { useChatContext } from '../../context/ChatContext'
 import type { ChatMessage } from '../../hooks/useChat'
@@ -57,9 +57,18 @@ export function ChatPanel() {
   const dragCountRef = useRef(0)
   const blocks = useMemo(() => toBlocks(messages), [messages])
   const empty = blocks.length === 0
-  // show "thinking" from the moment a message is sent, not only once tokens stream
+  // show "thinking" from the moment a message is sent until the reply starts streaming in
   const lastBlock = blocks[blocks.length - 1]
-  const awaiting = streaming || (lastBlock?.kind === 'msg' && lastBlock.msg.role === 'user')
+  const replyStreaming = lastBlock?.kind === 'msg' && lastBlock.msg.role === 'assistant' && !!lastBlock.msg.streaming
+  const awaiting = !replyStreaming && (streaming || (lastBlock?.kind === 'msg' && lastBlock.msg.role === 'user'))
+
+  // Follow new content only while the user is at the bottom; otherwise offer a jump button.
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const [atBottom, setAtBottom] = useState(true)
+  const onScroll = useCallback(() => {
+    const el = scrollRef.current
+    if (el) setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 120)
+  }, [])
 
   useEffect(() => {
     if (!empty) return
@@ -67,8 +76,14 @@ export function ChatPanel() {
   }, [empty, plannerVersion])
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, pendingSkill, awaiting])
+    if (atBottom) bottomRef.current?.scrollIntoView({ behavior: replyStreaming ? 'auto' : 'smooth' })
+  }, [messages, pendingSkill, awaiting, atBottom, replyStreaming])
+
+  // Sending a message always brings the conversation back to the bottom.
+  const lastUserId = [...messages].reverse().find(m => m.role === 'user')?.id
+  useEffect(() => {
+    if (lastUserId) { setAtBottom(true); bottomRef.current?.scrollIntoView({ behavior: 'smooth' }) }
+  }, [lastUserId])
 
   const uploadPdf = useCallback(async (file: File | undefined) => {
     if (!file) return
@@ -159,7 +174,13 @@ export function ChatPanel() {
       </div>
 
       {/* conversation */}
-      <div className="flex-1 overflow-y-auto px-4 sm:px-6">
+      {!atBottom && !empty && (
+        <button type="button" onClick={() => { setAtBottom(true); bottomRef.current?.scrollIntoView({ behavior: 'smooth' }) }}
+                className="absolute bottom-28 left-1/2 z-10 -translate-x-1/2 flex items-center gap-1.5 rounded-full border border-white/10 bg-black/80 px-3 py-1.5 text-xs text-subtext1 shadow-lg backdrop-blur hover:text-text">
+          <ArrowDown className="h-3.5 w-3.5" /> Jump to latest
+        </button>
+      )}
+      <div ref={scrollRef} onScroll={onScroll} className="flex-1 overflow-y-auto px-4 sm:px-6">
         <div className={cn('max-w-3xl mx-auto', empty ? 'h-full flex flex-col justify-center py-8' : 'py-6 space-y-5')}>
           {empty ? (
             <div className="flex flex-col items-center text-center">

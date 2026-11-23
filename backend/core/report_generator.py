@@ -6,13 +6,13 @@ from pathlib import Path
 
 from fpdf import FPDF
 
+from backend.core.chart_image import render_chart_png
 from backend.core.research_store import get_research_store
 
 _CHART_SERIES_SEP = " | "
 
 logger = logging.getLogger(__name__)
 
-CHART_JS_CDN = "https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"
 MAX_CHART_JSON_SIZE = 500 * 1024
 
 
@@ -763,25 +763,17 @@ def generate_chart(topic: str, chart_type: str = "auto", metric: str | None = No
     json_path = chart_dir / "chart.json"
     json_path.write_bytes(chart_json_bytes)
 
-    html_path = chart_dir / "index.html"
-    html_content = _build_chart_html(chart_type, chart_json)
-    html_path.write_text(html_content, encoding="utf-8")
+    png_path = render_chart_png(chart_json, chart_dir / "chart.png")
 
     store.add_generated_output(project, str(json_path), "chart_json", chart_type)
-
-    # relative url under artifacts/figures if new layout
-    if "artifacts" in str(outputs_dir).replace("\\", "/"):
-        relative_path = str(Path(project["slug"]) / "artifacts" / "figures" / chart_dir.name / "index.html").replace("\\", "/")
-    else:
-        relative_path = str(Path(project["slug"]) / "outputs" / chart_dir.name / "index.html").replace("\\", "/")
 
     return {
         "chart_type": chart_type,
         "data_points": len(chart_data["labels"]),
         "json_path": str(json_path),
-        "html_path": str(html_path),
+        "png_path": str(png_path) if png_path else None,  # Telegram / file shares
         "chart_dir": str(chart_dir),
-        "relative_url": f"/research/{relative_path}",    "chart_json": chart_json,  # for the inline OpenUI chart
+        "chart_json": chart_json,  # rendered inline in chat as an OpenUI Chart
     }
 
 
@@ -826,62 +818,15 @@ def generate_project_chart(project_id: str, chart_type: str = "auto", metric: st
     json_path = chart_dir / "chart.json"
     json_path.write_bytes(chart_json_bytes)
 
-    html_path = chart_dir / "index.html"
-    html_path.write_text(_build_chart_html(chart_type, chart_json), encoding="utf-8")
+    png_path = render_chart_png(chart_json, chart_dir / "chart.png")
 
     store.add_generated_output(project, str(json_path), "chart_json", chart_type)
 
-    relative_path = str(Path(project["folder"]) / "outputs" / chart_dir.name / "index.html").replace("\\", "/")
     return {
         "chart_type": chart_type,
         "data_points": len(chart_data["labels"]),
         "json_path": str(json_path),
-        "html_path": str(html_path),
+        "png_path": str(png_path) if png_path else None,
         "chart_dir": str(chart_dir),
-        "relative_url": f"/projects/{relative_path}",
-        "chart_json": chart_json,  # for the inline OpenUI chart
+        "chart_json": chart_json,  # rendered inline in chat as an OpenUI Chart
     }
-
-
-def _build_chart_html(chart_type: str, chart_data: dict) -> str:
-    chart_json_str = json.dumps(chart_data)
-    return f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Chart — {chart_type.title()}</title>
-<script src="{CHART_JS_CDN}"></script>
-<style>
-  * {{ margin: 0; padding: 0; box-sizing: border-box; }}
-  body {{
-    background: #0d0d0d;
-    display: flex; align-items: center; justify-content: center;
-    min-height: 100vh; font-family: system-ui, sans-serif;
-  }}
-  .chart-container {{
-    width: 94%; max-width: 900px; height: 520px;
-    background: #141414; border-radius: 16px; padding: 24px;
-    border: 1px solid #262626;
-  }}
-  canvas {{ width: 100% !important; height: 100% !important; }}
-  .empty {{ color: #737373; text-align: center; padding: 80px 20px; font-size: 18px; }}
-</style>
-</head>
-<body>
-<div class="chart-container">
-  <canvas id="chart"></canvas>
-</div>
-<script>
-  (function() {{
-    var ctx = document.getElementById('chart').getContext('2d');
-    var data = {chart_json_str};
-    if (!data.data || !data.data.labels || data.data.labels.length === 0) {{
-      document.querySelector('.chart-container').innerHTML = '<div class="empty">No data points collected yet</div>';
-      return;
-    }}
-    new Chart(ctx, data);
-  }})();
-</script>
-</body>
-</html>"""

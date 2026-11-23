@@ -64,6 +64,12 @@ def _isolated_knowledge_graph(tmp_path, monkeypatch):
         return _orig_init_dir(self)
     monkeypatch.setattr(dsmod.DataStore, "_init_conv_dir", _tmp_conv_dir)
     monkeypatch.setattr(dsmod, "_store", None)
+    # Planner (people/items): memory tools now read and delete planner people, so every test
+    # gets a temp planner instead of the user's planner/ folder.
+    import backend.core.planner_store as plmod
+    monkeypatch.setattr(plmod, "_instance", plmod.PlannerStore(base_dir=tmp_path / "planner", migrate=False))
+    # No person-link background threads unless a test registers them itself.
+    monkeypatch.setattr(kgmod.KnowledgeGraph, "person_listeners", [])
     yield
 
 

@@ -533,16 +533,27 @@ class PlannerStore:
             self._save_people()
             return dict(p)
 
-    def delete_person(self, person_id: str) -> bool:
+    def delete_person(self, person_id: str, _sync_graph: bool = True) -> bool:
         with self._lock:
-            if self._people.pop(person_id, None) is None:
+            person = self._people.pop(person_id, None)
+            if person is None:
                 return False
             for it in self._items.values():
                 if it.get("person_id") == person_id:
                     it["person_id"] = None
             self._save_people()
             self._save()
-            return True
+        if _sync_graph:
+            # Keep memory in step with the People list (soft delete; re-adding restores it).
+            try:
+                from backend.memory.knowledge_graph import get_graph
+                kg = get_graph()
+                node = kg.get_node_by_label(f"person:{person['name']}")
+                if node:
+                    kg.set_status_by_id(node["id"], "scraped")
+            except Exception:
+                pass
+        return True
 
     def find_person(self, name_or_id: str) -> dict | None:
         key = (name_or_id or "").strip().lower()

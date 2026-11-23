@@ -244,7 +244,7 @@ def _personal_facts() -> str:
         self_ids = {n["id"] for n in (by_type("user") if by_type else [])}
         if user:
             self_ids.add(user["id"])
-        for lbl in ("user", "me", name or ""):
+        for lbl in ("user", "me", name or "", f"person:{name}" if name else ""):
             n = kg.get_node_by_label(lbl) if lbl else None
             if n and n["type"] in ("user", "person", "concept"):
                 self_ids.add(n["id"])

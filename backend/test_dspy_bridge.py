@@ -1,3 +1,4 @@
+import pytest
 """Regression tests for the DSPy bridge (R5 interactive tier).
 
 These validate gating behaviour deterministically by patching the config, so
@@ -40,6 +41,11 @@ def _patch(monkeypatch, enabled, interactive_tier=True, model="llama3.2:3b"):
     bridge_mod.reset_bridge()
 
 
+_needs_dspy = pytest.mark.skipif(not dspy_available(),
+                                 reason="optional dependency dspy-ai is not installed (pip install dspy-ai)")
+
+
+@_needs_dspy
 def test_dspy_available():
     assert dspy_available() is True
 
@@ -61,6 +67,7 @@ def test_helpers_noop_when_disabled(monkeypatch):
     assert intent is None and complex_flag is None
 
 
+@_needs_dspy
 def test_bridge_enabled_configures_lm(monkeypatch):
     _patch(monkeypatch, enabled=True)
     bridge = DspyBridge()

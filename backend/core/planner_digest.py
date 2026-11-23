@@ -54,7 +54,8 @@ def _rank(item: dict):
     return (item.get("priority", 4), item.get("due_at") or "9999")
 
 
-def build_digest(kind: str, now: datetime | None = None) -> dict:
+def build_digest(kind: str, now: datetime | None = None, mark: bool = True) -> dict:
+    """mark=False for previews: batched suggestions are shown but stay queued for the real send."""
     """Return {"subject", "text", "html", "sections": [(heading, [lines])]}."""
     from backend.core.planner_store import get_planner, now_local
     p = get_planner()
@@ -107,7 +108,7 @@ def build_digest(kind: str, now: datetime | None = None) -> dict:
                     sections.append(("From your conversations", loops))
                 # Brain V3 P11: suggestions batched by the interruption budget / quiet hours
                 from backend.brain.proactive import digest_items
-                batched = digest_items(5)
+                batched = digest_items(5, mark=mark)
                 if batched:
                     sections.append(("Mayday suggests", [f"{b['text']} ({b['why']})" for b in batched]))
         except Exception:

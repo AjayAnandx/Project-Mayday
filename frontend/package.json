@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "openui:prompt": "node scripts/openui-prompt.mjs"
   },
   "dependencies": {
     "@openuidev/react-lang": "1.1.1",

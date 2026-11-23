@@ -173,35 +173,28 @@ def _extract_files_from_json_text(text: str) -> list[Path]:
                 local = _resolve_local_path(url)
                 if local:
                     files.append(local)
-    # artifact
-    art = data.get("artifact")
-    if isinstance(art, dict):
-        url = art.get("url")
-        if isinstance(url, str) and url:
-            # artifact may be chart html, csv, pdf etc
-            local = _resolve_local_path(url)
-            if local:
-                # For chart html we want PNG rendering, handled separately; still track file
-                files.append(local)
-        # also check path inside artifact
-        for k in ("path", "pdf_path"):
-            v = art.get(k)
-            if isinstance(v, str) and v:
-                p = Path(v)
-                if p.exists():
-                    files.append(p)
     return files
 
-def _is_chart_artifact(url_or_path: str) -> bool:
-    s = (url_or_path or "").lower()
-    return "chart" in s and (s.endswith(".html") or "/chart_" in s)
+def _chart_png_from_result(text: str) -> Path | None:
+    """The chart PNG of a chart tool result (``file_path`` ending in chart.png), if it exists."""
+    try:
+        data = json.loads(text) if text.strip().startswith("{") else None
+    except (ValueError, TypeError):
+        return None
+    fp = data.get("file_path") if isinstance(data, dict) else None
+    if isinstance(fp, str) and fp.lower().endswith(".png"):
+        p = Path(fp)
+        if p.is_file():
+            return p
+    return None
+
 
 class TelegramSender:
     """Adapter that the engine calls via send_json(data: dict).
 
     The engine emits dicts with keys:
       token {content, voice_content}
-      tool_call {name, result, image_url?, artifact_url?, artifact_title?, open_in_new_tab?}
+      tool_call {name, result, image_url?, ui?, raw_result?}
       skill_activated / skill_deactivated / error / done
     This sender translates them to Telegram Bot API calls.
 
@@ -226,8 +219,12 @@ class TelegramSender:
     async def send_json(self, data: dict):
         t = data.get("type")
         try:
-            if t == "token":
+            if t in ("token", "final"):
                 text = data.get("content", "") or data.get("voice_content", "") or ""
+                if t == "final" or "root" in text or "```" in text:
+                    # A UI program (web-chat format) reads as its prose on Telegram.
+                    from backend.core.openui_builder import speech_text
+                    text = speech_text(text)
                 if not text:
                     return
                 # buffer token; flush if we exceed max
@@ -284,16 +281,14 @@ class TelegramSender:
         name = data.get("name", "")
         result = data.get("result", "")
         image_url = data.get("image_url")
-        artifact_url = data.get("artifact_url")
-        artifact_title = data.get("artifact_title", "")
         result_text = str(result) if result is not None else ""
+        raw_text = str(data.get("raw_result") or result_text)
 
         # 1) image_url -> sendPhoto (screenshot)
         if image_url:
             local = _resolve_local_path(image_url)
             if local and local.exists():
                 caption = result_text[:900] if result_text else f"Screenshot: {name}"
-                # escape caption lightly
                 try:
                     await self.bot.send_photo(chat_id=self.chat_id, photo=open(local, "rb"), caption=caption[:1024])
                     return
@@ -301,62 +296,20 @@ class TelegramSender:
                     logger.warning("send_photo failed for %s: %s", local, e)
                     # fall through to text
 
-        # 2) artifact_url that is a chart HTML -> render PNG -> sendPhoto
-        artifact_local: Path | None = None
-        is_chart_png_sent = False
-        if artifact_url:
-            local = _resolve_local_path(artifact_url)
-            if local:
-                artifact_local = local
-                if _is_chart_artifact(artifact_url) and local.suffix.lower() == ".html":
-                    try:
-                        from backend.telegram.chart_png import render_chart_png
-                        import asyncio
-                        # run sync render in executor to avoid blocking event loop
-                        import concurrent.futures
-                        loop = None
-                        try:
-                            import asyncio as _asyncio
-                            loop = _asyncio.get_running_loop()
-                        except RuntimeError:
-                            loop = None
-                        if loop:
-                            res = await loop.run_in_executor(None, lambda: render_chart_png(local))
-                        else:
-                            res = render_chart_png(local)
-                        if res.get("status") == "ok":
-                            png_path = Path(res["png_path"])
-                            caption = f"📊 {artifact_title or name}"
-                            await self.bot.send_photo(chat_id=self.chat_id, photo=open(png_path, "rb"), caption=caption[:1024])
-                            is_chart_png_sent = True
-                            # Short confirmation after chart photo; don't send raw JSON
-                            try:
-                                j = json.loads(result_text) if result_text.strip().startswith("{") else {}
-                                msg = (j.get("message") if isinstance(j, dict) else "") or f"Chart generated: {artifact_title or name}"
-                                if msg and msg.strip():
-                                    await self._send_text(msg[:800])
-                            except Exception:
-                                pass
-                            return
-                        else:
-                            logger.warning("chart PNG render failed: %s", res.get("message"))
-                            # fall through to send html as document
-                    except Exception as e:
-                        logger.warning("chart render exception: %s", e)
+        # 2) chart tools: the web chat shows an inline chart card; Telegram gets its PNG
+        #    (written next to chart.json by backend/core/chart_image.py) as a photo.
+        chart_png = _chart_png_from_result(raw_text)
+        if chart_png:
+            try:
+                await self.bot.send_photo(chat_id=self.chat_id, photo=open(chart_png, "rb"),
+                                          caption=f"📊 {result_text[:900] or name}"[:1024])
+                return
+            except Exception as e:
+                logger.warning("chart send_photo failed for %s: %s", chart_png, e)
 
-        # 3) Check result JSON for file paths (pdf_path, artifact, files)
-        file_paths: list[Path] = []
-        # from result JSON text
-        # tool_calls carrying an inline OpenUI spec have a flattened `result`; the original JSON
-        # (with file_path / pdf_path) travels in raw_result.
-        file_paths.extend(_extract_files_from_json_text(str(data.get("raw_result") or result_text)))
-        # from artifact_url local file (if not already handled as chart image)
-        if artifact_local and not is_chart_png_sent:
-            # if artifact is not chart html, treat as file to send
-            if artifact_local.exists() and artifact_local.is_file():
-                # For html charts that failed PNG, send html as doc
-                file_paths.append(artifact_local)
-        # deduplicate preserving order
+        # 3) Files named in the result JSON (file_path, pdf_path, files[]). Tool calls carrying
+        #    an inline OpenUI card have a flattened `result`; the original JSON is raw_result.
+        file_paths: list[Path] = _extract_files_from_json_text(raw_text)
         seen: set[str] = set()
         dedup: list[Path] = []
         for p in file_paths:
@@ -364,10 +317,6 @@ class TelegramSender:
             if rp not in seen and p.exists() and p.stat().st_size < 50 * 1024 * 1024:
                 seen.add(rp)
                 dedup.append(p)
-        # Also detect files mentioned in artifact_url that are CSV/PDF directly
-        if artifact_local and artifact_local not in dedup and artifact_local.exists():
-            if artifact_local.suffix.lower() in (".pdf", ".csv", ".png", ".md") and str(artifact_local.resolve()) not in seen:
-                dedup.append(artifact_local)
 
         # Special handling for locate_and_prepare_file response:
         # it may contain {"candidates": [...] } JSON — send candidate list as text, don't treat as file

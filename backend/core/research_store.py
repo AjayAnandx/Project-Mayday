@@ -724,6 +724,7 @@ class ResearchStore:
                         json_path = entry / "chart.json"
                         chart_type = ""
                         data_points = 0
+                        chart_json = None
                         if json_path.is_file():
                             try:
                                 chart_json = json.loads(json_path.read_text(encoding="utf-8"))
@@ -732,18 +733,21 @@ class ResearchStore:
                                 if isinstance(dp, list):
                                     data_points = len(dp)
                             except Exception:
-                                pass
-                        # compute relative_url: check if entry is under artifacts/figures
+                                chart_json = None
+                        # Charts render from chart.json (inline OpenUI chart); chart.png is a static copy
+                        # for sharing. Old folders may still hold a Chart.js index.html — no longer used.
                         if str(entry).replace("\\", "/").find("/artifacts/figures/") != -1:
-                            rel = f"/research/{slug}/artifacts/figures/{entry.name}/index.html"
+                            base_url = f"/research/{slug}/artifacts/figures/{entry.name}"
                         else:
-                            rel = f"/research/{slug}/outputs/{entry.name}/index.html"
+                            base_url = f"/research/{slug}/outputs/{entry.name}"
+                        png = entry / "chart.png"
                         outputs.append({
                             "dir": entry.name,
                             "chart_type": chart_type or "unknown",
                             "data_points": data_points,
-                            "html_path": str(entry / "index.html"),
-                            "relative_url": rel,
+                            "chart_json": chart_json,
+                            "image_url": f"{base_url}/chart.png" if png.is_file() else None,
+                            "png_path": str(png) if png.is_file() else None,
                             "created_at": entry.name.replace("chart_", "").replace("_", ":"),
                             "kind": "chart",
                         })

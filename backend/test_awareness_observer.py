@@ -31,6 +31,15 @@ class FakeGraph:
     def get_node(self, nid):
         return self._nodes.get(nid)
 
+    def get_nodes_by_type(self, type):
+        return [n for n in self._nodes.values() if n["type"] == type]
+
+    def set_status_by_id(self, nid, status):
+        node = self._nodes.get(nid)
+        if node:
+            node["properties"]["status"] = status
+        return node
+
     def search(self, query):
         q = (query or "").lower()
         return [n for n in self._nodes.values()

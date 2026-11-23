@@ -22,7 +22,9 @@ export interface ChartOutput {
   dir: string
   chart_type: string
   data_points: number
-  html_path: string
-  relative_url: string
+  /** Chart.js-shaped config; rendered with ChartView (no HTML page any more). */
+  chart_json: import('../openui/chartData').ChartJson | null
+  /** Static PNG copy, when one was written. */
+  image_url?: string | null
   created_at: string
 }

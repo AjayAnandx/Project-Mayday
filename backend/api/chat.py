@@ -227,7 +227,7 @@ Do not say you lack access. You have the tools.
 Be concise, helpful, and friendly. When you use a tool, explain what you did.
 You also have PDF document tools: list_pdfs, search_pdfs, read_pdf, upload_pdf, delete_pdf, rename_pdf. To create a real PDF from a markdown file, use convert_md_to_pdf (never write markdown with a .pdf extension).
 For ANY existing file by keyword (pdf/md/csv across pdfs/, projects/, research/, uploads/), use locate_and_prepare_file(name="keyword") — it finds the file, auto-converts .md to PDF, and returns a path that Telegram will auto-send as a document. Use for "send me the X pdf", "find my notes", "export the X file".
-For datasets: export_research_dataset(topic) → CSV, export_dataset_pdf(topic, store_type="research"|"project") → bare-table PDF. Both return an artifact/file path that is auto-sent to Telegram/web as a downloadable file. Charts: generate_chart(topic) → interactive HTML + PNG (auto-sent as photo on Telegram, auto-opened in new tab on web).
+For datasets: export_research_dataset(topic) → CSV, export_dataset_pdf(topic, store_type="research"|"project") → bare-table PDF. Both show a download card in the web chat and are auto-sent to Telegram as files. Charts: generate_chart(topic) → interactive chart card inline in the chat (+ PNG sent as a photo on Telegram).
 Relevant PDF content is automatically injected into your context when appropriate — use search_pdfs() only when you need to find something specific in uploaded documents.
 You also have music tools via YouTube Music (ytmusicapi + yt-dlp) — each takes an action:
 - music_play (play/queue/radio/mood/favorites): play a song now ('play X'), queue without interrupting, 20-track radio mix from a seed, mood/genre playlist (chill, focus, party), or saved favorites ('play my favorites')
@@ -308,11 +308,10 @@ Mayday: "Noted, Ajay — morning walks it is. I'll keep that in mind."
 - Before creating a new todo, event, or entity, call recall() or recall_entity() first to check for existing data — this prevents duplicates
 - Conversations are also synced to the knowledge graph as nodes — use recall_entity() on a conversation ID to find linked projects
 ### Forgetting / Deleting
-- If the user asks to forget, delete, or remove a project, topic, or entity, call forget(entity="<name>") with ONLY the entity name (no relation/value needed). This will scrap the entire entity by setting its status to 'scraped'.
-- Do NOT guess relation/value for forget(). Just pass the entity name alone.
-- Scraped entities stay in the knowledge graph with status 'scraped'. You can find them with recall() or recall_entity(). Tell the user the entity is now scraped but can be reactivated with set_status().
-- If the user wants to restore a scraped entity, call set_status(name="<entity>", status="active").
-- If forget(entity="<name>") returns "No entity found", the entity might be stored with a "project:" or "tag:" prefix. Try forget(entity="project:<name>") or search with recall("<name>") first to find the exact label.
+- If the user asks to forget, delete, or remove a person, project, topic, or entity, call forget(entity="<name>") with ONLY the name. First names, full names and nicknames all work — no prefixes needed.
+- To forget one detail only, call forget(entity="<name>", relation="<relation>", value="<value>").
+- Removed entries are hidden from recall. If the user adds the same person/thing again with remember(), it is restored automatically — never call set_status first.
+- recall("<name>") returns the person's stored details AND the conversations they were mentioned in, in ONE call. Don't follow it with recall_entity for the same name.
 ### Querying the Knowledge Graph
 - When listing projects, call recall("project:") (with colon) - this finds only project-prefixed nodes and returns clean results.
 - Do NOT use recall("project") (without colon) - it finds many irrelevant nodes.
@@ -565,11 +564,11 @@ When the user asks about growth, trends, comparisons ("X vs Y"), statistics, tim
 
 **STEP 3.5 — DATASET FILE:** Call export_research_dataset(topic="<same topic>") to write the collected data to a CSV in the uploads folder. This creates a tangible, downloadable dataset file (visible in the Data Import panel at /uploads/<file_id>) — the "export the CSV" step. Optionally re-import it to literally "upload" it back: import_data_to_store(file_id=<returned file_id>, store_type="research", topic="<same topic>").
 
-**STEP 4 — CHART:** Call generate_chart(topic="<same topic>", chart_type="auto"). The chart is saved, shown in chat, and opens in a new tab automatically.
+**STEP 4 — CHART:** Call generate_chart(topic="<same topic>", chart_type="auto"). The chart is saved and shown inline in the chat as an interactive card (there is no separate page or link).
 
 **STEP 5 — REMEMBER & TEACH:** Persist the insight so it can be recalled later:
 - Call add_finding(topic="<same topic>", content="<plain-English summary of the trend, e.g. 'AI Engineer demand grew X% 2020-2026 while ML Engineer grew Y%...'>").
-- Call remember(entity="<topic> visualization", relation="has_chart", value="<chart URL from STEP 4>") so the visualization is linked in memory.
+- Call remember(entity="<topic> visualization", relation="has_chart", value="<topic>") so the chart can be re-shown later with list_research_outputs.
 Then briefly tell the user what the data shows (key trend, biggest delta, etc.).
 
 RULES:
@@ -577,7 +576,7 @@ RULES:
 - If extraction returns no rows, try again with different sources or a simplified schema. Never fabricate numbers.
 - For "X vs Y over years" requests, give extract_data_from_sources a schema with a time column (year) and an entity/series column (e.g. role) so the chart becomes a multi-series line chart.
 - For uploaded Excel/CSV files: use import_data(file_id) to preview, then import_data_to_store(file_id, store_type, topic/project_name) to store, then generate_chart(topic, "auto") to chart. file_id comes from the file upload shown in chat as an uploaded file — use list_imported_files() to see uploaded files with file_ids.
-- To re-display a previously created chart later, call list_research_outputs(topic="<same topic>") — it returns the chart URL and opens it in a new tab.
+- To re-display a previously created chart later, call list_research_outputs(topic="<same topic>") — it re-shows the newest chart inline, with download cards for reports/data files.
 - After the chart is generated, briefly tell the user what the data shows (key trend, biggest delta, etc.)."""
 
 SKILL_DESCRIPTIONS_TEMPLATE = """
@@ -813,6 +812,25 @@ GROUP_SETS = {
 MAX_TOOL_RESULT_LENGTH = 50000
 GENERAL_MAX_SELECTOR_GROUPS = 2
 
+# Tool results are only persisted to the conversation store, so the iterative
+# loop re-reads them via conv.get_context(). The default 20-message window is
+# smaller than one busy tool turn: it dropped earlier results and could start
+# the list on an orphan `tool` reply (provider HTTP 400). Never shrink below
+# what was already sent this turn, capped to keep tokens bounded.
+TOOL_LOOP_CONTEXT_LIMIT = 60
+
+
+def _loop_messages(system: str, conv, sent: int = 0) -> list[dict]:
+    """System prompt + conversation window sized so the current turn is intact.
+
+    ``sent`` is the number of non-system messages already sent this turn. The
+    window never shrinks below that, so a busy tool turn keeps its own results
+    instead of re-reading a stale 20-message slice on every iteration.
+    """
+    limit = max(20, min(TOOL_LOOP_CONTEXT_LIMIT, sent or 20))
+    return [{"role": "system", "content": system}] + conv.get_context(limit)
+
+
 _BUILD_REQUEST_KEYWORDS = re.compile(r"\b(build|create|make|scaffold|init|set up)\b", re.I)
 
 CONNECTION_HINT = (
@@ -908,7 +926,9 @@ async def _flush_fallback_notice(sender, llm) -> None:
 
 
 def _make_voice_text(text: str) -> str:
-    stripped = text
+    # Web-chat replies are openui-lang programs: speak their prose (Text/Hero/Callout…), not code.
+    from backend.core.openui_builder import speech_text
+    stripped = speech_text(text)
     stripped = re.sub(r'```[\s\S]*?```', '', stripped)
     stripped = re.sub(r'`([^`]+)`', r'\1', stripped)
     stripped = re.sub(r'!\[([^\]]*)\]\([^)]+\)', r'\1', stripped)
@@ -1019,7 +1039,10 @@ async def _run_engine(
     active_skill: list | None = None,
     query_classifier: QueryClassifier | None = None,
     humanize_output: bool = False,
+    rich_cards: bool = False,
 ):
+    """``rich_cards``: the reply is shown in the web chat, which renders ```openui blocks
+    as cards. Telegram and the realtime voice worker leave it off."""
     now = datetime.now(timezone.utc).astimezone()
     # Research tools read the user's own words (budget presets, listed questions).
     from backend.functions.research_flow_functions import set_user_text as _set_research_user_text
@@ -1338,16 +1361,58 @@ async def _run_engine(
     except Exception as _lexc:
         logger.debug("lessons block failed: %s", _lexc)
 
-    try:
-        def first_call(msgs):
-            logger.info("Calling LLM with %d tools (filtered from %d), tool_choice=%s", len(send_tools), len(tools), llm_tool_choice or "default")
-            resp = llm.chat(msgs, stream=False, tools=send_tools, tool_choice=llm_tool_choice)
-            resp.raise_for_status()
-            data = resp.json()
-            logger.info("LLM response choices: %d", len(data.get("choices", [])))
-            return llm.extract_response(resp)
+    # Card guide goes LAST in the system prompt: placed earlier, long memory/context
+    # sections pushed it out of the model's attention and it kept writing markdown lists.
+    if rich_cards and load_config().get("openui", {}).get("llm_cards", True):
+        from backend.core.openui_builder import card_guide
+        _cg = "\n\n" + card_guide()
+        system += _cg
+        if messages and messages[0].get("role") == "system":
+            messages[0] = {**messages[0], "content": messages[0]["content"] + _cg}
 
-        content, tool_calls = await loop.run_in_executor(None, first_call, messages)
+    # Streaming (web chat only): text deltas go out as {"type":"token","stream":true} while the
+    # model writes; each streamed call then ends with {"type":"final"} carrying the exact text,
+    # which replaces the streamed message (so a stream that fell back mid-way still ends right).
+    stream_replies = (rich_cards and callable(getattr(llm, "chat_streaming", None))
+                      and load_config().get("chat", {}).get("stream", True))
+    if stream_replies:
+        humanize_output = False  # the reply is already on screen as it streams
+
+    _ui_on = rich_cards and load_config().get("openui", {}).get("llm_cards", True)
+
+    async def _llm_turn(msgs, tools_, choice):
+        """One LLM call → (content, tool_calls, streamed)."""
+        if _ui_on:
+            # The UI guide sits at the end of a long system prompt; after big tool results the
+            # model drifts back to markdown. A short last-message reminder (not stored) holds it.
+            from backend.core.openui_builder import FORMAT_REMINDER
+            msgs = list(msgs) + [{"role": "system", "content": FORMAT_REMINDER}]
+        if not stream_replies:
+            def _call(m):
+                resp = llm.chat(m, stream=False, tools=tools_, tool_choice=choice)
+                resp.raise_for_status()
+                return llm.extract_response(resp)
+            c, t = await loop.run_in_executor(None, _call, msgs)
+            return c, t, False
+        q: asyncio.Queue = asyncio.Queue()
+        fut = loop.run_in_executor(None, lambda: llm.chat_streaming(
+            msgs, tools=tools_, tool_choice=choice,
+            on_delta=lambda d: loop.call_soon_threadsafe(q.put_nowait, d)))
+        fut.add_done_callback(lambda _f: loop.call_soon_threadsafe(q.put_nowait, None))
+        streamed = False
+        while True:
+            delta = await q.get()
+            if delta is None:
+                break
+            streamed = True
+            await _send_json(sender, {"type": "token", "content": delta, "stream": True})
+        c, t = await fut
+        return c, t, streamed
+
+    try:
+        logger.info("Calling LLM with %d tools (filtered from %d), tool_choice=%s, stream=%s",
+                    len(send_tools), len(tools), llm_tool_choice or "default", bool(stream_replies))
+        content, tool_calls, _streamed = await _llm_turn(messages, send_tools, llm_tool_choice)
         await _flush_fallback_notice(sender, llm)
     except asyncio.CancelledError:
         logger.info("WebSocket client disconnected during first LLM call")
@@ -1468,12 +1533,7 @@ async def _run_engine(
             loop_tools = filtered_tools if llm_tool_choice != "none" else []
             logger.info("LLM iter %d: calling with %d tools, msgs=%d", iteration, len(loop_tools), len(messages))
             try:
-                def llm_call(msgs):
-                    resp = llm.chat(msgs, stream=False, tools=loop_tools,
-                                    tool_choice=llm_tool_choice)
-                    resp.raise_for_status()
-                    return llm.extract_response(resp)
-                content, tool_calls = await loop.run_in_executor(None, llm_call, messages)
+                content, tool_calls, _streamed = await _llm_turn(messages, loop_tools, llm_tool_choice)
                 await _flush_fallback_notice(sender, llm)
                 logger.info("LLM iter %d returned %s tool_calls: %s", iteration, len(tool_calls) if tool_calls else 0, [c.get("function", {}).get("name") for c in (tool_calls or [])])
             except asyncio.CancelledError:
@@ -1502,7 +1562,10 @@ async def _run_engine(
 
         conv.add_message("assistant", content or "", tool_calls=tool_calls)
 
-        if content and content.strip() and not humanize_output:
+        if _streamed:
+            # close the streamed "thinking out loud" text before the tool cards appear
+            await _send_json(sender, {"type": "final", "content": content or ""})
+        elif content and content.strip() and not humanize_output:
             await _send_json(sender, {"type": "token", "content": content})
 
         for tc in tool_calls:
@@ -1873,23 +1936,12 @@ async def _run_engine(
                             if os.path.exists(_host_path):
                                 ss_store = get_screenshot_store()
                                 ss_store.add_screenshot(_host_path)
-                    if isinstance(_data, dict) and "artifact" in _data:
-                        artifact = _data["artifact"]
-                        if isinstance(artifact, dict) and "url" in artifact:
-                            tool_msg["artifact_url"] = artifact["url"]
-                            tool_msg["artifact_title"] = artifact.get("title", "Artifact")
-                            # Auto-open charts in new tab
-                            artifact_url = artifact["url"]
-                            artifact_title = artifact.get("title", "").lower()
-                            if "chart" in artifact_url or "chart" in artifact_title:
-                                tool_msg["open_in_new_tab"] = True
-                            result = _data.get("message", result.split("}")[0] if "}" in result else result)
-                    # Inline OpenUI spec (backend/core/openui_builder.py): rendered in the chat
-                    # bubble; when present, the tool's artifact page is no longer auto-opened.
+                    # Inline OpenUI card (backend/core/openui_builder.py) — the only way tools show
+                    # rich results in the web chat (charts, downloads, research). The raw JSON stays
+                    # on the message for Telegram, which sends file_path/files/pdf_path as files.
                     if isinstance(_data, dict) and isinstance(_data.get("ui"), dict) and _data["ui"].get("lang"):
                         tool_msg["ui"] = _data["ui"]
-                        tool_msg.pop("open_in_new_tab", None)
-                        tool_msg["raw_result"] = _raw_result  # Telegram scans it for file paths
+                        tool_msg["raw_result"] = _raw_result
                         result = _data.get("message") or _data["ui"].get("fallback_text") or result
                         tool_msg["result"] = result
                 except (json.JSONDecodeError, TypeError):
@@ -1930,7 +1982,10 @@ async def _run_engine(
         if not tool_calls:
             break
 
-        messages = [{"role": "system", "content": system}] + conv.get_context()
+        # Rebuild from storage (tool results live there) without losing this
+        # turn's earlier messages — the old fixed 20-message window caused
+        # orphan `tool` replies and dropped prior tool results.
+        messages = _loop_messages(system, conv, len(messages) - 1)
 
         if iteration >= MAX_ITERATIONS:
             content = (content or "") + "\n\n[Reached maximum iterations — the build may be incomplete.]"
@@ -1975,17 +2030,22 @@ async def _run_engine(
                 from backend.functions.exa_functions import _api_key as _exa_key
                 if _exa_key():
                     fb = await dispatch_call("web_search_exa", {"query": query, "numResults": 5, "type": "auto"}, mcp_manager=mcp)
-                    conv.add_message("tool", fb, tool_call_id=f"auto_web_search_fallback_{iteration}")
+                    # Store a complete tool exchange: a bare `tool` message with
+                    # no parent assistant `tool_calls` is rejected by
+                    # OpenAI-compatible providers on the next turn.
+                    _fb_id = f"auto_web_search_fallback_{iteration}"
+                    conv.add_message("assistant", "", tool_calls=[{
+                        "id": _fb_id,
+                        "type": "function",
+                        "function": {"name": "web_search_exa", "arguments": json.dumps({"query": query})},
+                    }])
+                    conv.add_message("tool", fb, tool_call_id=_fb_id)
                     tool_calls_log.append({"function": {"name": "web_search_exa"}, "result": fb, "args": {"query": query}, "is_error": False, "auto_injected": True})
                     await _send_json(sender, {"type": "tool_call", "name": "web_search_exa", "result": fb, "args": {"query": query}})
                     # re-run final synthesis with enriched context
                     try:
-                        messages_fb = [{"role": "system", "content": system}] + conv.get_context()
-                        def final_call2(msgs):
-                            resp = llm.chat(msgs, stream=False, tools=[], tool_choice=None)
-                            resp.raise_for_status()
-                            return llm.extract_response(resp)
-                        summary2, _ = await loop.run_in_executor(None, final_call2, messages_fb)
+                        messages_fb = _loop_messages(system, conv, len(messages) - 1)
+                        summary2, _, _ = await _llm_turn(messages_fb, [], None)
                         await _flush_fallback_notice(sender, llm)
                         if summary2:
                             content = summary2
@@ -1996,14 +2056,9 @@ async def _run_engine(
 
     try:
         if not content:
-            messages = [{"role": "system", "content": system}] + conv.get_context()
+            messages = _loop_messages(system, conv, len(messages) - 1)
             try:
-                def final_call(msgs):
-                    resp = llm.chat(msgs, stream=False, tools=[],
-                                    tool_choice=llm_tool_choice)
-                    resp.raise_for_status()
-                    return llm.extract_response(resp)
-                summary, _ = await loop.run_in_executor(None, final_call, messages)
+                summary, _, _ = await _llm_turn(messages, [], llm_tool_choice)
                 await _flush_fallback_notice(sender, llm)
                 if summary:
                     content = summary
@@ -2024,7 +2079,8 @@ async def _run_engine(
                 content = "I looked into that but couldn't find any relevant information in your data."
 
         if content:
-            if humanize_output:
+            # The humanizer rewrites prose and would mangle a card's code block.
+            if humanize_output and "```openui" not in content.lower():
                 try:
                     from backend.assistant.tiers import humanize as _humanize
                     humanized = _humanize(content, user_text)
@@ -2035,12 +2091,20 @@ async def _run_engine(
             voice_text = _make_voice_text(content)
             logger.info("Voice: ui=%d chars, voice=%d chars", len(content), len(voice_text))
             conv.add_message("assistant", content)
-            await _send_json(sender, {"type": "token", "content": content, "voice_content": voice_text})
+            # Streaming chat: "final" replaces the streamed message with the exact text (or adds it
+            # if this text was not streamed); other senders keep the single-token protocol.
+            await _send_json(sender, {"type": "final" if stream_replies else "token",
+                                      "content": content, "voice_content": voice_text})
 
         if kg and conv.current_id:
             conv_data = get_store().get_conversation(conv.current_id)
             if conv_data:
                 kg.sync_conversation(conv_data)
+                try:
+                    from backend.memory.person_links import link_conversation
+                    link_conversation(conv_data)
+                except Exception as e:  # links are additive; never block the reply
+                    logger.warning("person link failed: %s", e)
             from backend.core.project_store import get_project_store
             pstore = get_project_store()
             active_projects = pstore.list_projects(status="active")
@@ -2107,7 +2171,7 @@ async def chat_websocket(websocket: WebSocket):
     sender = WebSocketSender(websocket)
     conv = ConversationManager()
     llm = LLMClient()
-    conv.new_conversation()
+    # no conversation yet: created lazily on the first message (conv.ensure())
 
     kg = get_graph()
 
@@ -2192,6 +2256,9 @@ async def chat_websocket(websocket: WebSocket):
             msg = json.loads(data)
             if msg.get("type") == "message":
                 user_text = msg.get("content", "")
+                # The conversation is created on the first real message, not on connect
+                # (every page load / 3 s reconnect used to leave an empty conversation behind).
+                conv.ensure()
                 # Instant (regex) routing decision — no blocking 3B classification
                 # call, so the worker starts immediately instead of waiting on the
                 # interactive tier. Interactive-tier classification now runs "in
@@ -2256,7 +2323,8 @@ async def chat_websocket(websocket: WebSocket):
                                   pending_suggestion=pending_suggestion,
                                   active_skill=active_skill,
                                   query_classifier=query_classifier,
-                                  humanize_output=_humanize_on())
+                                  humanize_output=_humanize_on(),
+                                  rich_cards=True)
             elif msg.get("type") == "confirm_skill":
                 skill_name = msg.get("name", "")
                 if skill_manager:
@@ -2276,7 +2344,8 @@ async def chat_websocket(websocket: WebSocket):
                                           pending_suggestion=pending_suggestion,
                                           active_skill=active_skill,
                                           query_classifier=query_classifier,
-                                          humanize_output=_humanize_on())
+                                          humanize_output=_humanize_on(),
+                                          rich_cards=True)
                     else:
                         await _send_json(sender, {"type": "error", "content": f"Skill '{skill_name}' not found"})
                 pending_suggestion.clear()
@@ -2298,11 +2367,12 @@ async def chat_websocket(websocket: WebSocket):
                                       pending_suggestion=pending_suggestion,
                                       active_skill=active_skill,
                                       query_classifier=query_classifier,
-                                      humanize_output=_humanize_on())
+                                      humanize_output=_humanize_on(),
+                                      rich_cards=True)
                 except Exception as e:
                     logger.warning("confirm_phase failed: %s", e)
             elif msg.get("type") == "new_conversation":
-                conv.new_conversation()
+                conv.reset()          # the new conversation is created by its first message
                 await _send_json(sender, {"type": "conversation_created"})
             elif msg.get("type") == "load_conversation":
                 conv_id = msg.get("conversation_id", "")

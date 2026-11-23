@@ -38,18 +38,17 @@ export interface Conversation {
 }
 
 export interface WsResponse {
-  type: 'token' | 'tool_call' | 'done' | 'error' | 'conversation_loaded' | 'skill_suggested' | 'skill_activated' | 'skill_deactivated' | 'music' | 'approval_gate'
+  type: 'token' | 'final' | 'tool_call' | 'done' | 'error' | 'conversation_loaded' | 'skill_suggested' | 'skill_activated' | 'skill_deactivated' | 'music' | 'approval_gate'
   ui?: UiPayload
   phase?: string
   message?: string
   content?: string
   voice_content?: string
+  /** token: a streamed delta (append to the live message) rather than a whole reply. */
+  stream?: boolean
   name?: string
   result?: string
   image_url?: string
-  artifact_url?: string
-  artifact_title?: string
-  open_in_new_tab?: boolean
   conversation?: Conversation
   action?: string
   track?: import('./music').MusicTrack

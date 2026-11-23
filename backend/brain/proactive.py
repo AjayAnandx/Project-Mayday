@@ -469,8 +469,9 @@ def on_transition() -> list[dict]:
     return delivered
 
 
-def digest_items(limit: int = 5) -> list[dict]:
-    """Candidates batched for the morning digest (last 24 h), best value first; marks them sent."""
+def digest_items(limit: int = 5, mark: bool = True) -> list[dict]:
+    """Candidates batched for the morning digest (last 24 h), best value first.
+    mark=True (a real send) marks them digested; a preview (mark=False) leaves them queued."""
     store = _store()
     since = (_now() - timedelta(hours=24)).isoformat()
     rows = store._rows("SELECT * FROM candidates WHERE decision IN ('digest','defer') AND ts >= ? ORDER BY ts",
@@ -483,7 +484,8 @@ def digest_items(limit: int = 5) -> list[dict]:
     out = []
     with store._lock:
         for _, r, c in items[:limit]:
-            store._conn.execute("UPDATE candidates SET decision='digested' WHERE id=?", (r["id"],))
+            if mark:
+                store._conn.execute("UPDATE candidates SET decision='digested' WHERE id=?", (r["id"],))
             out.append({"text": r["text"], "why": r["why"], "candidate_id": r["id"], "type": r["type"]})
     return out
 

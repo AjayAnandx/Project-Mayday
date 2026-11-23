@@ -237,7 +237,7 @@ def preview_digest(kind: str = "morning"):
     if kind not in ("morning", "evening"):
         raise HTTPException(status_code=400, detail="kind must be morning or evening")
     from backend.core.planner_digest import build_digest, _digest_cfg
-    d = build_digest(kind)
+    d = build_digest(kind, mark=False)       # preview: don't consume queued suggestions
     cfg = _digest_cfg()
     return {**d, "to": cfg["to"], "enabled": cfg["enabled"], "morning": cfg["morning"], "evening": cfg["evening"]}
 

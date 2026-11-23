@@ -342,6 +342,11 @@ class BrainStore:
         return self._rows("SELECT * FROM facts WHERE subject_id IS ? AND predicate = ? AND status = ? "
                           "ORDER BY created_at", (subject_id, predicate, status))
 
+    def facts_for(self, subject_id: str, status: str = "active", limit: int = 50) -> list[dict]:
+        """All facts about one subject node (any predicate), oldest first."""
+        return self._rows("SELECT * FROM facts WHERE subject_id = ? AND status = ? "
+                          "ORDER BY created_at LIMIT ?", (subject_id, status, limit))
+
     def update_fact(self, fact_id: str, **fields) -> dict | None:
         allowed = {"status", "object", "confidence", "valid_to", "sensitivity", "subject_id", "supersedes"}
         sets = {k: v for k, v in fields.items() if k in allowed}
@@ -406,6 +411,13 @@ class BrainStore:
     def resolve_alias(self, alias: str) -> str | None:
         rows = self._rows("SELECT node_id FROM entity_aliases WHERE alias = ?", (alias.strip().lower(),))
         return rows[0]["node_id"] if rows else None
+
+    def aliases_for(self, node_id: str) -> list[str]:
+        return [r["alias"] for r in self._rows("SELECT alias FROM entity_aliases WHERE node_id = ?", (node_id,))]
+
+    def set_meta(self, key: str, value: str) -> None:
+        with self._lock:
+            self._set_meta(key, value)
 
     # ---------------- Brain V3 P9: episodes by kind, memory strength, archive ----------------
     def add_episode(self, *, kind: str, day: str, summary: str, conversation_id: str | None = None,

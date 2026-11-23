@@ -65,8 +65,23 @@ class KnowledgeGraph:
         self._edge_fp: set[tuple[str, str, str]] = set()
         self._prop_idx: dict[tuple[str, str, str], str] = {}
         self._text_idx: dict[str, set[str]] = {}
+        # Bumped whenever the set of people changes (person_links rebuilds its name regex).
+        self.people_version = 0
 
         self._load()
+
+    # Called with (node_id) after a person node is created. person_links registers here so
+    # every creation path (remember, capture, planner, observer) links the person's chats.
+    person_listeners: list = []
+
+    def _notify_person(self, node_id: str) -> None:
+        self.people_version += 1
+        for fn in list(KnowledgeGraph.person_listeners):
+            try:
+                fn(node_id)
+            except Exception:  # listeners are additive; never break a write
+                import logging
+                logging.getLogger(__name__).exception("person listener failed")
 
     def _rebuild_indexes(self):
         self._label_idx.clear()
@@ -112,7 +127,8 @@ class KnowledgeGraph:
     def _unindex_node(self, node: dict):
         nid = node["id"]
         label_lower = node["label"].strip().lower()
-        self._label_idx.pop(label_lower, None)
+        if self._label_idx.get(label_lower) == nid:
+            self._label_idx.pop(label_lower, None)
 
         type_set = self._type_idx.get(node["type"])
         if type_set:
@@ -252,7 +268,9 @@ class KnowledgeGraph:
             self._nodes[node_id] = node
             self._index_node(node)
             self._save()
-            return node_id
+        if type == "person":
+            self._notify_person(node_id)
+        return node_id
 
     def add_edge(self, source: str, target: str, relation: str, properties: dict | None = None) -> str:
         with self._lock:
@@ -286,7 +304,13 @@ class KnowledgeGraph:
             self._save()
             return edge_id
 
-    def search(self, query: str) -> list[dict]:
+    def search(self, query: str, include_scraped: bool = False) -> list[dict]:
+        results = self._search(query)
+        if include_scraped:
+            return results
+        return [n for n in results if n.get("properties", {}).get("status") != "scraped"]
+
+    def _search(self, query: str) -> list[dict]:
         with self._lock:
             q = query.lower()
             tokens = _tokenize(q)
@@ -398,6 +422,8 @@ class KnowledgeGraph:
                 return False
             node = self._nodes.pop(node_id)
             self._unindex_node(node)
+            if node["type"] == "person":
+                self.people_version += 1
 
             remaining_edges = []
             for edge in self._edges:
@@ -540,6 +566,8 @@ class KnowledgeGraph:
                     existing["label"] = conv["id"]
                     existing["properties"]["message_count"] = len(conv.get("messages", []))
                     existing["properties"]["title"] = conv.get("title", "Conversation")
+                    if conv.get("created_at"):
+                        existing["properties"]["date"] = str(conv["created_at"])[:10]
                     self._index_node(existing)
                     self._save()
                     return existing["id"]
@@ -552,6 +580,7 @@ class KnowledgeGraph:
                     "conv_id": conv["id"],
                     "title": conv.get("title", "Conversation"),
                     "message_count": len(conv.get("messages", [])),
+                    "date": str(conv.get("created_at") or "")[:10],
                 },
             }
             self._nodes[node_id] = node
@@ -675,11 +704,20 @@ class KnowledgeGraph:
         with self._lock:
             nid = self._label_idx.get(label.strip().lower())
             if nid and nid in self._nodes:
-                self._unindex_node(self._nodes[nid])
-                self._nodes[nid]["properties"]["status"] = status
-                self._index_node(self._nodes[nid])
+                return self.set_status_by_id(nid, status)
+            return None
+
+    def set_status_by_id(self, node_id: str, status: str) -> dict | None:
+        with self._lock:
+            node = self._nodes.get(node_id)
+            if node is not None:
+                self._unindex_node(node)
+                node["properties"]["status"] = status
+                self._index_node(node)
                 self._save()
-                return self._nodes[nid]
+                if node["type"] == "person":
+                    self.people_version += 1
+                return node
             return None
 
     def set_node_type(self, node_id: str, type: str) -> bool:

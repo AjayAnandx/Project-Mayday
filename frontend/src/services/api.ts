@@ -160,7 +160,7 @@ export const api = {
     request<ResearchDataPoint>('/research/data-points', { method: 'POST', body: JSON.stringify(data) }),
 
   generateResearchChart: (data: { topic: string; chart_type?: string; metric?: string }) =>
-    request<{ chart_type: string; relative_url: string; data_points: number; url?: string; title?: string }>('/research/generate-chart', { method: 'POST', body: JSON.stringify(data) }),
+    request<{ chart_type: string; data_points: number; chart_json?: import('../openui/chartData').ChartJson; title?: string }>('/research/generate-chart', { method: 'POST', body: JSON.stringify(data) }),
 
   listResearchOutputs: (topic: string) =>
     request<ChartOutput[]>(`/research/${encodeURIComponent(topic)}/outputs`),
@@ -196,7 +196,7 @@ export const api = {
     request<ProjectDataPoint>(`/projects/${projectId}/data-points`, { method: 'POST', body: JSON.stringify(data) }),
 
   generateProjectChart: (projectId: string, data: { chart_type?: string; metric?: string }) =>
-    request<{ chart_type: string; relative_url: string; data_points: number; url?: string; title?: string }>(`/projects/${projectId}/generate-chart`, { method: 'POST', body: JSON.stringify(data) }),
+    request<{ chart_type: string; data_points: number; chart_json?: import('../openui/chartData').ChartJson; title?: string }>(`/projects/${projectId}/generate-chart`, { method: 'POST', body: JSON.stringify(data) }),
 
   listProjectOutputs: (projectId: string) =>
     request<ChartOutput[]>(`/projects/${projectId}/outputs`),

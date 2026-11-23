@@ -15,6 +15,15 @@ class ConversationManager:
         self._current_id = conv["id"]
         return conv["id"]
 
+    def ensure(self) -> str:
+        """The current conversation id, creating the conversation now if there is none yet.
+        Conversations are created lazily so connecting (or 'New chat') leaves nothing empty behind."""
+        return self._current_id or self.new_conversation()
+
+    def reset(self) -> None:
+        """Start fresh: the next message opens a new conversation."""
+        self._current_id = None
+
     def load_conversation(self, conversation_id: str) -> bool:
         store = get_store()
         conv = store.get_conversation(conversation_id)

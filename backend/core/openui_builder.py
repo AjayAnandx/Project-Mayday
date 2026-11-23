@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from pathlib import Path
 from typing import Any
 
 
@@ -84,7 +85,7 @@ class Spec:
         return self.add("MetricRow", items)
 
     def chart(self, kind: str, title: str, labels: list[str], series: list[dict], unit: str | None = None) -> Ref:
-        kind = kind if kind in ("bar", "line", "pie") else "bar"
+        kind = kind if kind in ("bar", "line", "pie", "area", "stacked", "donut", "scatter") else "bar"
         clean = [{"name": str(s.get("name") or "Value"),
                   "values": [float(x) if isinstance(x, (int, float)) and math.isfinite(x) else 0.0
                              for x in s.get("values", [])]} for s in series]
@@ -128,19 +129,108 @@ def payload(spec: Spec, children: list[Ref], title: str, fallback_text: str) -> 
     return {"lang": spec.build(children), "title": title, "fallback_text": fallback_text}
 
 
+# ── model-written UI ────────────────────────────────────────────────────────
+# In the web chat EVERY assistant reply is an openui-lang program the model writes
+# (frontend: MessageBubble → splitOpenUI → OpenUIBlock). Its prompt is GENERATED from the
+# real component library by `frontend/scripts/openui-prompt.mjs` into openui_prompt.md;
+# the examples it teaches live in openui_examples.json and are parsed by the real parser
+# in test_openui_builder.py, so the prompt can't drift from what the frontend renders.
+
+_HERE = Path(__file__).resolve().parent
+PROMPT_FILE = _HERE / "openui_prompt.md"
+EXAMPLES_FILE = _HERE / "openui_examples.json"
+
+CARD_EXAMPLES: list[dict] = json.loads(EXAMPLES_FILE.read_text(encoding="utf-8"))
+
+_FALLBACK_GUIDE = (
+    "### UI replies\nWrite every reply as openui-lang: `root = Stack([...])` then one statement per line, "
+    "e.g.\n" + CARD_EXAMPLES[0]["lang"]
+)
+
+
+_BARE_ROOT = re.compile(r"^[ \t]*root[ \t]*=[ \t]*Stack\(", re.M)
+_FENCED = re.compile(r"```[ \t]*open-?ui[\w-]*[ \t]*\r?\n([\s\S]*?)(?:\r?\n```|$)", re.I)
+_STR = r'"((?:[^"\\]|\\.)*)"'
+# Components whose leading string args are prose worth speaking, in priority order.
+_SPEAKABLE = [("Text", 1), ("Hero", 2), ("Callout", 3), ("Weather", 3), ("EventCard", 2), ("TaskCard", 1)]
+
+
+def _unescape(s: str) -> str:
+    try:
+        return json.loads(f'"{s}"')
+    except ValueError:
+        return s
+
+
+def speech_text(reply: str) -> str:
+    """Readable prose of a reply that may be (or contain) an openui-lang program.
+
+    Used for TTS and Telegram: a bare ``root = Stack(...)`` program or an ```openui block is
+    replaced by the strings of its prose components (Text, Hero, Callout…); other text is kept.
+    """
+    if not reply:
+        return ""
+    if _FENCED.search(reply):
+        return _FENCED.sub(lambda mm: "\n" + _program_prose(mm.group(1)) + "\n", reply).strip()
+    m = _BARE_ROOT.search(reply)
+    if m:
+        before, program = reply[:m.start()], reply[m.start():]
+        return (before + "\n" + _program_prose(program)).strip()
+    return reply
+
+
+def _program_prose(program: str) -> str:
+    found: list[tuple[int, list[str]]] = []
+    for comp, nargs in _SPEAKABLE:
+        for call in re.finditer(rf"\b{comp}\(\s*{_STR}((?:\s*,\s*{_STR})*)", program):
+            strings = [call.group(1)] + re.findall(_STR, call.group(2) or "")
+            if comp == "Callout":
+                strings = strings[1:]  # first arg is the kind ("warning"), not prose
+            found.append((call.start(), [_unescape(s) for s in strings[:nargs] if s.strip()]))
+    return "\n".join(s for _, strings in sorted(found) for s in strings)
+
+
+FORMAT_REMINDER = (
+    "FORMAT (mandatory for this reply): write an openui-lang program ONLY — first line "
+    "`root = Stack([...])`, one statement per line, no markdown outside Text strings. "
+    "Do NOT write markdown lists, headings or ![images](...): options go in Items([Item(title, subtitle, "
+    "facts, price, url, image)]), comparisons in Compare/Table, numbers in MetricRow/Chart, steps in Steps, "
+    "pictures in Image/Gallery or Item's image arg (URLs from tool results only). Small talk = one Text. "
+    "HONESTY: never say results meet the user's limits (budget, price, place, dates) unless the tool results "
+    "show it — if prices are missing or results are elsewhere, say so plainly in the lead Text or a Callout."
+)
+
+
+def card_guide() -> str:
+    """The model's UI instructions (generated file; minimal fallback if it is missing)."""
+    try:
+        text = PROMPT_FILE.read_text(encoding="utf-8")
+    except OSError:
+        return _FALLBACK_GUIDE
+    if text.startswith("<!--"):  # drop the "generated, do not edit" header
+        text = text.split("-->", 1)[-1].lstrip()
+    return "### UI replies (this chat renders openui-lang)\n" + text
+
+
 # ── ready-made specs ────────────────────────────────────────────────────────
 
-def chart_from_chartjs(chart_json: dict, title: str, unit: str | None = None) -> dict:
-    """Chart.js config (as written by report_generator) → inline chart spec."""
+def chart_args(chart_json: dict, title: str, unit: str | None = None) -> tuple:
+    """Chart.js config (as written by report_generator) → (kind, title, labels, series, unit) for Spec.chart."""
     data = chart_json.get("data", {})
     labels = [str(x) for x in data.get("labels", [])]
     series = [{"name": d.get("label") or "Value",
                "values": [x if isinstance(x, (int, float)) else 0 for x in d.get("data", [])]}
               for d in data.get("datasets", [])]
     kind = chart_json.get("type", "bar")
+    kind = {"doughnut": "donut", "pie": "pie", "line": "line"}.get(kind, "bar")
+    return kind, title, labels, series, unit
+
+
+def chart_from_chartjs(chart_json: dict, title: str, unit: str | None = None) -> dict:
+    """Chart.js config (as written by report_generator) → inline chart spec."""
+    kind, title, labels, series, unit = chart_args(chart_json, title, unit)
     spec = Spec()
-    ch = spec.chart("pie" if kind in ("pie", "doughnut") else ("line" if kind == "line" else "bar"),
-                    title, labels, series, unit)
+    ch = spec.chart(kind, title, labels, series, unit)
     lines = [f"{title}:"] + [f"- {lb}: " + ", ".join(f"{s['name']} {s['values'][i]}" for s in series
                                                     if i < len(s["values"]))
                              for i, lb in enumerate(labels[:30])]

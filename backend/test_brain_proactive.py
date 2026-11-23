@@ -224,3 +224,10 @@ def test_api_flow(env):
     assert c.post("/api/brain/proactive/preauthorize", json={"kind": "gmail_send", "allowed": True}).status_code == 400
     th = c.get("/api/brain/thoughts").json()["thoughts"]
     assert th and th[0]["gates"]["G1"]["why_ok"]
+
+
+def test_digest_preview_does_not_consume_items(env):
+    env["settings"]["min_sample"] = 1.01
+    pr.submit(cand(text="for the morning", dedupe="pv1"), NOON)
+    assert pr.digest_items(mark=False) and pr.digest_items(mark=False)          # still there after a preview
+    assert pr.digest_items() and pr.digest_items() == []                        # a real send consumes them
