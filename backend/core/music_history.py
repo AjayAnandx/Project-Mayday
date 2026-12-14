@@ -17,6 +17,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 from backend.core.config import load_config
+from backend.db.database import Database
 
 def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -42,19 +43,25 @@ class MusicHistory:
         self._load()
 
     def _load(self):
-        if self._path.exists():
-            try:
-                data = json.loads(self._path.read_text(encoding="utf-8"))
-                if isinstance(data, list):
-                    self._plays = data
-                elif isinstance(data, dict):
-                    self._plays = data.get("plays", []) or data.get("history", []) or []
-            except (json.JSONDecodeError, OSError):
-                self._plays = []
-
-    def _save(self):
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._path.write_text(json.dumps(self._plays, indent=2, ensure_ascii=False), encoding="utf-8")
+        """Plays live in music_plays (one row per play). music_history.json is imported once, kept as backup."""
+        self._db = Database(self._path.with_suffix(".db"))
+        c = self._db.conn
+        c.executescript("CREATE TABLE IF NOT EXISTS music_plays(seq INTEGER PRIMARY KEY AUTOINCREMENT, doc TEXT NOT NULL);"
+                        "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);")
+        if not c.execute("SELECT 1 FROM meta WHERE key='music_imported'").fetchone():
+            plays = None
+            if self._path.exists():
+                try:
+                    data = json.loads(self._path.read_text(encoding="utf-8"))
+                    plays = data if isinstance(data, list) else (data.get("plays") or data.get("history") or [])
+                except (json.JSONDecodeError, OSError, AttributeError):
+                    plays = None  # unreadable: retry the import next start
+            if plays is not None or not self._path.exists():
+                with self._db.transaction() as cx:
+                    cx.executemany("INSERT INTO music_plays(doc) VALUES (?)",
+                                   [(json.dumps(p, ensure_ascii=False),) for p in plays or []])
+                    cx.execute("INSERT INTO meta VALUES ('music_imported', ?)", (_utcnow(),))
+        self._plays = [json.loads(r["doc"]) for r in c.execute("SELECT doc FROM music_plays ORDER BY seq")]
 
     # ------------------------------------------------------------------
     # Public API
@@ -90,7 +97,7 @@ class MusicHistory:
                 "date": _today(),
             }
             self._plays.append(entry)
-            self._save()
+            self._db.conn.execute("INSERT INTO music_plays(doc) VALUES (?)", (json.dumps(entry, ensure_ascii=False),))
             return entry
 
     def total_plays(self) -> int:
@@ -169,7 +176,7 @@ class MusicHistory:
         """Test helper — wipe history."""
         with self._lock:
             self._plays = []
-            self._save()
+            self._db.conn.execute("DELETE FROM music_plays")
 
 
 def _parse_dt(s: str):

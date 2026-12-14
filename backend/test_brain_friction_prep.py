@@ -156,6 +156,8 @@ def test_prep_run_end_to_end(sqlite_env, monkeypatch):
     submitted.clear()
     out = prep.announce(datetime(2026, 11, 21, 9, 40))
     assert len(out) == 1 and submitted[0]["type"] == "prep_ready" and submitted[0]["urgency"] == "urgent"
+    assert submitted[0]["action"]["kind"] == "open_prep" and submitted[0]["surface"] == "chip"
+    assert submitted[1]["type"] == "focus_offer" and submitted[1]["action"] == {"kind": "focus_mode_on", "payload": {"minutes": 60}}
     assert prep.announce(datetime(2026, 11, 21, 9, 45)) == []                           # announced once
     # opening marks it used (the "opened before the event" metric)
     assert prep.open_pack(packs[0]["id"])["id"] == packs[0]["id"]

@@ -135,33 +135,32 @@ class HabitusBuilder:
     def log_interaction(self, text: str, intent: str | None = None) -> None:
         code = _PRACTICE.tag(text, intent)
         entry = {"ts": _utcnow(), "code": code}
-        path = _practice_log_path()
-        try:
-            with self._lock:
-                with path.open("a", encoding="utf-8") as f:
-                    f.write(json.dumps(entry) + "\n")
-        except OSError:
-            pass
+        with self._lock:
+            self._kv().put("practices", (self._read_recent() + [entry])[-_HABITUS_RECENT:])
         # Incremental update of the cached habitus vector.
         self._rebuild()
 
+    @staticmethod
+    def _kv():
+        from backend.db.kv import kv_doc
+        return kv_doc(_habitus_path())  # habitus.db: 'doc' = habitus, 'practices' = recent practice log
+
     def _read_recent(self) -> list[dict]:
-        path = _practice_log_path()
-        if not path.exists():
-            return []
-        try:
-            lines = path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            return []
-        out = []
-        for ln in lines:
-            ln = ln.strip()
-            if not ln:
-                continue
+        kv = self._kv()
+        out = kv.get("practices")
+        if out is None:  # first run: import the old practices.jsonl once (it stays as a backup)
+            out = []
+            path = _practice_log_path()
             try:
-                out.append(json.loads(ln))
-            except json.JSONDecodeError:
-                continue
+                for ln in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
+                    try:
+                        out.append(json.loads(ln))
+                    except json.JSONDecodeError:
+                        continue
+            except OSError:
+                pass
+            out = out[-_HABITUS_RECENT:]
+            kv.put("practices", out)
         return out[-_HABITUS_RECENT:]
 
     def _rebuild(self) -> None:
@@ -192,24 +191,12 @@ class HabitusBuilder:
         return self._summary
 
     def _load(self) -> None:
-        path = _habitus_path()
-        if path.exists():
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-                self._vec = data.get("vec", {})
-                self._summary = data.get("summary", "")
-            except (json.JSONDecodeError, OSError):
-                pass
+        data = self._kv().read({}) or {}
+        self._vec = data.get("vec", {})
+        self._summary = data.get("summary", "")
 
     def _save(self) -> None:
-        path = _habitus_path()
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(
-                {"vec": self._vec, "summary": self._summary}, indent=2, ensure_ascii=False
-            ), encoding="utf-8")
-        except OSError:
-            pass
+        self._kv().write({"vec": self._vec, "summary": self._summary})
 
 
 class FieldBuilder:

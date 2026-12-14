@@ -1,8 +1,9 @@
-import json
 import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+
+from backend.db.kv import kv_doc
 
 
 def _utcnow():
@@ -20,15 +21,11 @@ class ComponentStore:
         self._load()
 
     def _load(self):
-        if self._path.exists():
-            try:
-                data = json.loads(self._path.read_text(encoding="utf-8"))
-                self._components = data.get("components", [])
-            except (json.JSONDecodeError, OSError):
-                pass
+        self._kv = kv_doc(self._path)  # component_store.db; old JSON imported once
+        self._components = (self._kv.read({}) or {}).get("components", [])
 
     def _save(self):
-        self._path.write_text(json.dumps({"components": self._components}, indent=2, ensure_ascii=False), encoding="utf-8")
+        self._kv.write({"components": self._components})
 
     def _is_stub(self, code: str) -> bool:
         s = (code or "").strip()

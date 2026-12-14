@@ -8,7 +8,7 @@ import type { DataImportFile, DataImportParseResult, ChartOutput } from '../type
 import type { ResearchProject, ResearchDataPoint } from '../types/research'
 import type { Claim, Preset, RunBudget, RunDetail, RunSummary, Source } from '../types/research-run'
 import type { Project, ProjectDataPoint } from '../types/project'
-import type { GmailMessages, GmailStatus } from '../types/gmail'
+import type { GmailMessages, GmailStatus, Mailbox, MailCategory, MailThread, StyleProfile, BackfillState, MailClient } from '../types/gmail'
 import type {
   PlannerItem, PlannerItemInput, PlannerView, Person, PersonDetail, PlannerSummary,
   QuickAddParse, DayPlan, NudgeResult, DigestPreview,
@@ -88,6 +88,21 @@ export const api = {
     if (!res.ok) {
       const err = await res.text()
       throw new Error(err || `HTTP ${res.status}`)
+    }
+    return res.json()
+  },
+
+  /** Photos of a paper -> one searchable document (one page per photo). Server transcribes them. */
+  uploadImages: async (files: File[], name?: string): Promise<DocumentMeta> => {
+    const formData = new FormData()
+    files.forEach(f => formData.append('files', f))
+    if (name) formData.append('name', name)
+    const res = await fetch(`${BASE}/documents/images`, { method: 'POST', body: formData })
+    if (!res.ok) {
+      const raw = await res.text()
+      let detail = raw
+      try { detail = JSON.parse(raw).detail || raw } catch { /* not JSON */ }
+      throw new Error(typeof detail === 'string' && detail ? detail : `HTTP ${res.status}`)
     }
     return res.json()
   },
@@ -270,6 +285,32 @@ export const api = {
   listGmailMessages: (q = 'is:unread', limit = 5, account: 'agent' | 'user' = 'agent') =>
     request<GmailMessages>(`/gmail/messages?q=${encodeURIComponent(q)}&limit=${limit}&account=${account}`),
 
+  mailboxes: {
+    list: () => request<{ accounts: Mailbox[]; categories: MailCategory[] }>('/mail/accounts'),
+    add: (data: { category: MailCategory; label: string; email?: string; oauth_client?: string }) =>
+      request<Mailbox & { connect_url: string }>('/mail/accounts', { method: 'POST', body: JSON.stringify(data) }),
+    update: (id: string, data: Partial<Pick<Mailbox, 'label' | 'color' | 'enabled' | 'oauth_client' | 'auto_labels'>>) =>
+      request<Mailbox>(`/mail/accounts/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(data) }),
+    remove: (id: string) => request<{ removed: string }>(`/mail/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    connect: (id: string) => {
+      window.open(`/api/auth/gmail/start?account=${encodeURIComponent(id)}`, '_blank', 'noopener')
+    },
+    threads: (q: { mailbox?: string; category?: MailCategory; owed?: 'you' | 'them' } = {}) => {
+      const p = new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][])
+      return request<{ threads: MailThread[] }>(`/mail/threads?${p}`)
+    },
+    backfill: (id: string) => request<BackfillState>(`/mail/accounts/${encodeURIComponent(id)}/backfill`, { method: 'POST' }),
+    backfillStatus: (id: string) => request<BackfillState>(`/mail/accounts/${encodeURIComponent(id)}/backfill`),
+    style: (id: string) => request<StyleProfile>(`/mail/accounts/${encodeURIComponent(id)}/style`),
+    setStyleNotes: (id: string, notes: string) =>
+      request<StyleProfile>(`/mail/accounts/${encodeURIComponent(id)}/style`, { method: 'PUT', body: JSON.stringify({ notes }) }),
+    clientsFor: (personId: string) =>
+      request<{ clients: MailClient[] }>(`/mail/clients?person_id=${encodeURIComponent(personId)}`),
+    unlinkClient: (hash: string) => request<{ unlinked: boolean }>(`/mail/clients/${hash}/link`, { method: 'DELETE' }),
+    snooze: (account: string, threadId: string, days: 1 | 3 | null) =>
+      request<{ snoozed: string }>(`/mail/threads/${encodeURIComponent(account)}/${encodeURIComponent(threadId)}/snooze`,
+        { method: 'POST', body: JSON.stringify({ days }) }),
+  },
   startGmailAuth: (account: 'agent' | 'user' = 'agent') => {
     window.open(`/api/auth/gmail/start?account=${encodeURIComponent(account)}`, '_blank', 'noopener')
   },

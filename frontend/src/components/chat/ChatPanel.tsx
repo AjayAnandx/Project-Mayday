@@ -7,6 +7,7 @@ import type { ChatMessage } from '../../hooks/useChat'
 import { MaydayAvatar, MessageBubble, ToolActivity } from './MessageBubble'
 import { SkillSuggestionCard } from './SkillSuggestionCard'
 import { useAutoResizeTextarea } from '../../hooks/use-auto-resize-textarea'
+import { ChipsBar } from '../brain/ChipsBar'
 import { usePlannerVersion } from '../../hooks/usePlanner'
 import { api } from '../../services/api'
 import { cn } from '../../lib/utils'
@@ -85,16 +86,32 @@ export function ChatPanel() {
     if (lastUserId) { setAtBottom(true); bottomRef.current?.scrollIntoView({ behavior: 'smooth' }) }
   }, [lastUserId])
 
-  const uploadPdf = useCallback(async (file: File | undefined) => {
-    if (!file) return
-    if (!file.name.toLowerCase().endsWith('.pdf')) {
-      addSystemMessage('Only PDF files are supported for upload.')
+  /** PDFs are stored as they are; photos (a phone picture of a question paper) are transcribed by the
+   *  server into one document, one page per photo. Both end with the same "please read it" message. */
+  const uploadFiles = useCallback(async (list: FileList | File[] | null | undefined) => {
+    const files = Array.from(list ?? [])
+    if (!files.length) return
+    const isPdf = (f: File) => f.name.toLowerCase().endsWith('.pdf') || f.type === 'application/pdf'
+    const isImage = (f: File) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|gif|bmp|tiff?)$/i.test(f.name)
+    const pdfs = files.filter(isPdf)
+    const images = files.filter(f => !isPdf(f) && isImage(f))
+    if (!pdfs.length && !images.length) {
+      addSystemMessage('I can read PDFs and photos (JPEG, PNG). That file type is not supported.')
       return
     }
     setUploading(true)
     try {
-      const result = await api.uploadDocument(file)
-      sendMessage(`I've uploaded a document: **${result.filename}** (${result.pages} pages, id: \`${result.id}\`). Please read it and understand its contents so you can answer questions about it.`)
+      for (const pdf of pdfs) {
+        const result = await api.uploadDocument(pdf)
+        sendMessage(`I've uploaded a document: **${result.filename}** (${result.pages} pages, id: \`${result.id}\`). Please read it and understand its contents so you can answer questions about it.`)
+      }
+      if (images.length) {
+        const result = await api.uploadImages(images)
+        const unclear = result.illegible
+          ? ` ${result.illegible} spot${result.illegible > 1 ? 's' : ''} were hard to read, so tell me if anything looks unclear rather than guessing.`
+          : ''
+        sendMessage(`I've uploaded a document from ${images.length > 1 ? `${images.length} photos` : 'a photo'}: **${result.filename}** (${result.pages} page${result.pages > 1 ? 's' : ''}, id: \`${result.id}\`). Please read it and understand its contents so you can answer questions about it.${unclear}`)
+      }
     } catch (err: any) {
       addSystemMessage(`Upload failed: ${err.message || 'Unknown error'}`)
     } finally {
@@ -121,8 +138,8 @@ export function ChatPanel() {
     e.preventDefault()
     setDragOver(false)
     dragCountRef.current = 0
-    uploadPdf(e.dataTransfer.files[0])
-  }, [uploadPdf])
+    uploadFiles(e.dataTransfer.files)
+  }, [uploadFiles])
 
   const submit = (text = input) => {
     if (!text.trim() || streaming || !connected) return
@@ -145,7 +162,7 @@ export function ChatPanel() {
         <div className="absolute inset-3 z-50 flex items-center justify-center rounded-[24px] border-2 border-dashed border-green/50 bg-crust/85 backdrop-blur-sm">
           <div className="flex flex-col items-center gap-3 text-green">
             <Upload className="h-10 w-10" />
-            <p className="text-sm font-medium">{uploading ? 'Uploading…' : 'Drop a PDF to share it with Mayday'}</p>
+            <p className="text-sm font-medium">{uploading ? 'Uploading…' : 'Drop a PDF or photos to share them with Mayday'}</p>
           </div>
         </div>
       )}
@@ -248,6 +265,7 @@ export function ChatPanel() {
       {/* composer */}
       <div className="shrink-0 px-4 sm:px-6 pb-4 pt-2">
         <div className="max-w-3xl mx-auto">
+          <ChipsBar className="mb-2 px-1" />
           <div className={cn(
             'rounded-[22px] border bg-[#0b0b0b] transition-colors',
             'border-white/[0.08] focus-within:border-green/40 focus-within:shadow-[0_0_24px_rgba(34,197,94,0.08)]',
@@ -269,10 +287,10 @@ export function ChatPanel() {
               className="block w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-sm text-text placeholder:text-overlay0 outline-none leading-relaxed"
             />
             <div className="flex items-center gap-1 px-2 pb-2">
-              <input ref={fileRef} type="file" accept=".pdf" className="hidden"
-                     onChange={e => { uploadPdf(e.target.files?.[0]); e.target.value = '' }} />
+              <input ref={fileRef} type="file" accept=".pdf,application/pdf,image/*" multiple className="hidden"
+                     onChange={e => { uploadFiles(e.target.files); e.target.value = '' }} />
               <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading}
-                      title="Attach a PDF" aria-label="Attach a PDF"
+                      title="Attach a PDF or photos" aria-label="Attach a PDF or photos"
                       className="w-8 h-8 rounded-full flex items-center justify-center text-overlay1 hover:text-text hover:bg-white/5 disabled:opacity-40">
                 <FileText className="h-4 w-4" />
               </button>
@@ -282,7 +300,7 @@ export function ChatPanel() {
                 <Mic className="h-4 w-4" />
               </button>
               <span className="flex-1 text-[10px] text-overlay0 pl-2 hidden sm:block truncate">
-                {uploading ? 'Uploading PDF…' : streaming ? 'Mayday is working — you can type your next message' : 'Enter to send · Shift + Enter for a new line'}
+                {uploading ? 'Uploading and reading your file…' : streaming ? 'Mayday is working — you can type your next message' : 'Enter to send · Shift + Enter for a new line'}
               </span>
               <span className="flex-1 sm:hidden" />
               <button type="button" onClick={() => submit()} disabled={!canSend} aria-label="Send message"

@@ -90,6 +90,24 @@ OVERRIDES: dict[str, str] = {
     "list_directory": "List files and folders at a path in the allowed folders. Use before reading or writing "
                       "when you don't know the exact filename.",
 
+    # ---- file manager (anywhere on the PC) --------------------------------------------------
+    "fs_find": "Find files/folders ANYWHERE on the computer by name, type, date or size. Use for 'where is my X', "
+               "'find the invoice' and before moving/sending/deleting. Don't use for project code (opencode_glob) "
+               "or PDFs already uploaded to Mayday (search_pdfs).",
+    "fs_info": "Size, modified date and item count of a file or folder. Use before deleting or sending something big.",
+    "fs_tree": "Show a folder's structure (depth 1-4). Use to see what's inside a folder; list_directory only lists one level.",
+    "fs_create_folder": "Create a folder anywhere allowed on the computer. Not for project scaffolding (scaffold_ui_project).",
+    "fs_create_file": "Create a text file at any allowed path. Overwriting asks the user first.",
+    "fs_copy": "Copy a file or folder elsewhere. Asks before overwriting.",
+    "fs_move": "Move a file or folder to another folder. Asks before replacing something. Use for 'put X in Y'.",
+    "fs_rename": "Rename a file or folder (new name only).",
+    "fs_delete": "Delete files/folders to the Recycle Bin. ALWAYS needs the user's approval: first call returns "
+                 "needs_confirmation, re-call with confirm only after they say yes. Don't use for todos/events/projects.",
+    "fs_organize": "Tidy a folder by sorting its loose files into sub-folders (type/date/extension). Shows the plan, one approval for the batch, deletes nothing. Use for 'clean up / organize my Downloads'.",
+    "fs_zip": "Zip files/folders into one .zip with a download card. Use for 'zip this' / 'compress it'.",
+    "fs_send": "Retrieve a file or folder from the computer and send it to the user (chat download card or Telegram). "
+               "Zips folders and large files automatically. Use for 'send me / get me that file'. Use fs_find first.",
+
     # ---- projects / build -------------------------------------------------------------------
     "create_project": "Start a new project (name, optional description and tasks). Use when the user begins "
                       "something new to build or track. If it may already exist, list_projects / resume_project "

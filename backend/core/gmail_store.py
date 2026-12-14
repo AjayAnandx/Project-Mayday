@@ -10,6 +10,8 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
+from backend.db.kv import kv_doc
+
 STATE_PATH = Path(__file__).resolve().parent.parent.parent / "gmail_state.json"
 
 _lock = threading.Lock()
@@ -30,23 +32,26 @@ def _default_state() -> dict:
 
 
 def _read() -> dict:
-    if not STATE_PATH.exists():
-        return _default_state()
-    try:
-        data = json.loads(STATE_PATH.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return _default_state()
+    data = kv_doc(STATE_PATH).read({})
     merged = _default_state()
-    merged.update({k: v for k, v in data.items() if k in merged})
+    merged.update({k: v for k, v in data.items() if k in merged or k.startswith("history_id_")})
     return merged
 
 
 def _write(state: dict) -> None:
-    STATE_PATH.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
+    kv_doc(STATE_PATH).write(state)
 
 
 def _history_key(account: str) -> str:
-    return "history_id_user" if account == "user" else "history_id_agent"
+    """One sync cursor per mailbox id ("agent"/"user" keep their original keys)."""
+    return f"history_id_{account or 'agent'}"
+
+
+def clear_history_id(account: str) -> None:
+    with _lock:
+        state = _read()
+        state.pop(_history_key(account), None)
+        _write(state)
 
 
 def get_history_id(account: str = "agent") -> str | None:

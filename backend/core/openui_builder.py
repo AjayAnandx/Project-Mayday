@@ -279,6 +279,35 @@ def download_ui(title: str, url: str, fmt: str, note: str = "") -> dict:
     return payload(spec, kids, title, f"{title}: {url}")
 
 
+def confirm_op_ui(pending_id: str, summary: str, lines: list[str] | None = None, code: str = "") -> dict:
+    """Per-operation confirm card for the file manager (see core/file_confirm.py). ``code`` is in
+    the Yes button only: the model never sees ``ui``, so it can't forge that button's message."""
+    spec = Spec()
+    kids = [spec.text(summary)]
+    if lines:
+        shown = lines[:8] + ([f"…and {len(lines) - 8} more"] if len(lines) > 8 else [])
+        kids.append(spec.text("\n".join(f"- {x}" for x in shown)))
+    kids.append(spec.actions([
+        spec.button("Yes, do it", ask_action(f"Yes, confirm file op {pending_id}" + (f" #{code}" if code else ""))),
+        spec.button("Cancel", ask_action(f"Cancel file op {pending_id}"), "danger"),
+    ]))
+    card = spec.card("Confirm file change", kids)
+    return payload(spec, [card], "Confirm file change",
+                   f"{summary}\nReply 'yes' to confirm (op {pending_id}) or 'cancel'.")
+
+
+def file_ui(name: str, url: str, fmt: str, size_text: str = "", path: str = "") -> dict:
+    """Retrieved-file card: download link + one-tap sends."""
+    spec = Spec()
+    kids = [spec.text(f"{name}" + (f" ({size_text})" if size_text else "")),
+            spec.download(name, url, fmt),
+            spec.actions([
+                spec.button("Send to Telegram", ask_action(f"Send {path or name} to my Telegram"), "secondary"),
+                spec.button("Email it to me", ask_action(f"Email {path or name} to me"), "secondary"),
+            ])]
+    return payload(spec, kids, name, f"{name}: {url}")
+
+
 def approval_ui(phase: str, message: str) -> dict:
     spec = Spec()
     card = spec.card(f"Approval needed: {phase}", [

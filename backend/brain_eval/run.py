@@ -23,7 +23,7 @@ from pathlib import Path
 
 import yaml
 
-from backend.brain_eval import metrics, probes
+from backend.brain_eval import metrics, probes, proactive_eval
 from backend.brain_eval.isolation import LIVE_GRAPH, isolated_brain
 
 HERE = Path(__file__).resolve().parent
@@ -36,18 +36,19 @@ def load_suite(name: str) -> dict:
     personal = SUITES / f"{name}.personal.yaml"  # optional, gitignored, real-data cases
     if personal.exists():
         extra = yaml.safe_load(personal.read_text(encoding="utf-8")) or {}
-        for k in ("seed", "recall", "tools", "capture"):
+        for k in ("seed", "recall", "tools", "capture", "proactive"):
             data.setdefault(k, []).extend(extra.get(k, []) or [])
     return data
 
 
 def run_suite(suite: dict, background: str = "live", background_file: Path | None = None,
-              capture_mode: str = "regex") -> dict:
+              capture_mode: str = "regex", history: bool = False) -> dict:
     import time
     from backend.memory.memory_tools import remember
 
     bg = background_file or (LIVE_GRAPH if background == "live" else None)
     recall_rows, tool_rows, capture_rows = [], [], []
+    proactive_rows, history_rows = [], []
     with isolated_brain(bg) as kg:
         bg_nodes = len(kg._nodes)
         for m in suite.get("seed", []) or []:
@@ -66,6 +67,11 @@ def run_suite(suite: dict, background: str = "live", background_file: Path | Non
             block = probes.recall_block(case["q"], case.get("history"))
             recall_rows.append(metrics.score_recall(case, block, (time.perf_counter() - t0) * 1000,
                                                     profile=profile))
+        # Proactive policy: replayed inside the isolated brain so no real state can leak in or out.
+        if suite.get("proactive"):
+            proactive_rows = proactive_eval.run(suite["proactive"])
+        if history and kg._store is not None:
+            history_rows = proactive_eval.run_history(proactive_eval.history_cases(kg._store))
 
     for case in suite.get("capture", []) or []:
         got = (probes.capture_reflector(case["text"]) if capture_mode == "reflector"
@@ -80,10 +86,13 @@ def run_suite(suite: dict, background: str = "live", background_file: Path | Non
     else:
         n_tools = 0
 
-    return {"summary": metrics.summarize(recall_rows, tool_rows, capture_rows),
+    summary = metrics.summarize(recall_rows, tool_rows, capture_rows)
+    summary.update(proactive_eval.summarize(proactive_rows, history_rows))
+    return {"summary": summary,
             "meta": {"capture": capture_mode, "background": str(background_file) if background_file else background, "background_nodes": bg_nodes,
                      "builtin_tools": n_tools},
-            "recall": recall_rows, "tools": tool_rows, "capture": capture_rows}
+            "recall": recall_rows, "tools": tool_rows, "capture": capture_rows,
+            "proactive": proactive_rows, "history": history_rows[:100]}
 
 
 def _previous(suite_dir: Path) -> dict | None:
@@ -99,20 +108,22 @@ def scorecard(res: dict, prev: dict | None, suite: str) -> str:
            f"background: {res['meta']['background']} ({res['meta']['background_nodes']} nodes), "
            f"built-in tools: {res['meta']['builtin_tools']}, capture: {res['meta']['capture']}", "",
            "| metric | value | prev | delta |", "|---|---|---|---|"]
-    for k in metrics.SUMMARY_KEYS:
+    lower = metrics.LOWER_IS_BETTER | proactive_eval.LOWER_IS_BETTER
+    for k in metrics.SUMMARY_KEYS + proactive_eval.SUMMARY_KEYS:
         if k not in s:
             continue
         v, p = s[k], ps.get(k)
         d = ""
         if isinstance(p, (int, float)) and v != p:
-            better = (v < p) if k in metrics.LOWER_IS_BETTER else (v > p)
+            better = (v < p) if k in lower else (v > p)
             d = f"{v - p:+.3g} {'better' if better else 'WORSE'}"
         out.append(f"| {k} | {v} | {'' if p is None else p} | {d} |")
     fails = ([f"- recall `{r['id']}`: {r['q']}" for r in res["recall"] if not r["hit_at5"]]
              + [f"- tools `{t['id']}` ({t['intent']}, {t['sent']} sent): {t['q']}"
                 for t in res["tools"] if not t["ok"]]
              + [f"- capture `{c['id']}`: got {c['captured']}" for c in res["capture"]
-                if c["tp"] < c["expected"] or c["wrong"]])
+                if c["tp"] < c["expected"] or c["wrong"]]
+             + proactive_eval.failures(res.get("proactive", [])))
     out += ["", f"## Failures ({len(fails)})", *fails]
     return "\n".join(out) + "\n"
 
@@ -125,13 +136,15 @@ def main(argv=None) -> int:
                     help="use this graph JSON (read-only copy) as background, e.g. a cleaned graph")
     ap.add_argument("--offline", action="store_true",
                     help="no model calls: measure capture with the legacy regex observer")
+    ap.add_argument("--history", action="store_true",
+                    help="also replay your real past suggestions (labelled by what you did) through today's policy")
     ap.add_argument("--label", default="")
     ap.add_argument("--show-failures", action="store_true")
     ap.add_argument("--no-save", action="store_true")
     a = ap.parse_args(argv)
 
     res = run_suite(load_suite(a.suite), a.background, a.background_file,
-                    capture_mode="regex" if a.offline else "reflector")
+                    capture_mode="regex" if a.offline else "reflector", history=a.history)
     bg_name = "file" if a.background_file else a.background
     suite_dir = RESULTS / f"{a.suite}-{bg_name}" if not a.offline else RESULTS / f"{a.suite}-{bg_name}-offline"
     prev = _previous(suite_dir)

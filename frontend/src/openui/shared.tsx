@@ -15,6 +15,8 @@ export function safeUrl(url: string | undefined | null): string | undefined {
 export interface CardEnv {
   send: (text: string) => void
   streaming: boolean
+  /** Mail text is in this conversation: only same-origin images load (an injected URL could leak data). */
+  tainted?: boolean
 }
 
 export const CardEnvContext = createContext<CardEnv>({ send: () => {}, streaming: false })
@@ -24,7 +26,9 @@ export const useCardEnv = () => useContext(CardEnvContext)
 export function SafeImage({ src, alt = '', className, placeholder = false }: {
   src?: string; alt?: string; className?: string; placeholder?: boolean
 }) {
-  const url = safeUrl(src)
+  const { tainted } = useCardEnv()
+  const safe = safeUrl(src)
+  const url = tainted && safe && !safe.startsWith('/') ? undefined : safe
   const [failed, setFailed] = useState(false)
   if (!url || failed) {
     return placeholder

@@ -101,6 +101,7 @@ _PREFIX_GROUP_MAP = (
     ("video_popup", "music"),
     ("maps_", "maps"),
     ("gmail_", "gmail"),
+    ("fs_", "file"),
 )
 
 

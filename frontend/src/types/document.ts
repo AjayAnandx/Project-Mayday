@@ -10,4 +10,6 @@ export interface DocumentMeta {
   uploaded_at: string
   status?: string
   summary?: string
+  /** Photo uploads only: spots the vision model flagged as unreadable. */
+  illegible?: number
 }

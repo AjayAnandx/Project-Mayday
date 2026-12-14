@@ -34,6 +34,10 @@ def _install_google_stubs():
             FakeCreds.__init__(inst)
             return inst
 
+        @classmethod
+        def from_authorized_user_info(cls, _info, _scopes):
+            return cls.from_authorized_user_file(None, _scopes)
+
     cred_mod.Credentials = FakeCreds
 
     oauth2_pkg = types.ModuleType("google.oauth2")
@@ -67,8 +71,11 @@ def _install_google_stubs():
 
     disc_mod = types.ModuleType("googleapiclient.discovery")
     disc_mod.build = lambda *a, **k: _Svc()
+    http_mod = types.ModuleType("googleapiclient.http")
+    http_mod.HttpRequest = type("HttpRequest", (), {"__init__": lambda self, *a, **k: None})
     api_pkg = types.ModuleType("googleapiclient")
     api_pkg.discovery = disc_mod
+    api_pkg.http = http_mod
 
     sys.modules["google"] = google_pkg
     sys.modules["google.oauth2"] = oauth2_pkg
@@ -78,6 +85,7 @@ def _install_google_stubs():
     sys.modules["google.auth.transport.requests"] = transport_pkg
     sys.modules["googleapiclient"] = api_pkg
     sys.modules["googleapiclient.discovery"] = disc_mod
+    sys.modules["googleapiclient.http"] = http_mod
     return calls
 
 
@@ -177,7 +185,7 @@ def test_user_callback_keeps_agent_identity(monkeypatch, tmp_path):
             return {"access_token": "at", "refresh_token": "rt"}
 
     monkeypatch.setattr(gmail_api.httpx, "post", lambda *a, **kw: _Resp())
-    monkeypatch.setattr(gmail_api, "_client_pair", lambda: ("cid", "csec"))
+    monkeypatch.setattr(gmail_api, "_client_pair", lambda *a: ("cid", "csec"))
     monkeypatch.setattr(gmail_api, "_gmail_cfg",
                         lambda: {"user_email": "me@example.com"})
     monkeypatch.setattr(gmail_api, "get_token_path",
@@ -210,7 +218,7 @@ def test_client_pair_reads_installed_block(monkeypatch, tmp_path):
         "client_secret": "test-desktop-secret",
         "project_id": "mayday-509414",
     }}))
-    monkeypatch.setattr(gmail_api, "get_credentials_path", lambda: cred)
+    monkeypatch.setattr(gmail_api, "get_credentials_path", lambda *a: cred)
     client_id, client_secret = gmail_api._client_pair()
     assert client_id == "test-desktop-id"
     assert client_secret == "test-desktop-secret"
@@ -305,7 +313,8 @@ def test_gmail_send_and_idempotent_retry(monkeypatch):
 
     gs = _patch_gmail_service(monkeypatch, send_message=fake_send)
     try:
-        first = gf.gmail_send("bob@example.com", "Hi", "body text", idempotency_key="k-1")
+        first = gf.gmail_send("bob@example.com", "Hi", "body text", idempotency_key="k-1", confirm=_approve(
+            gf.gmail_send("bob@example.com", "Hi", "body text", idempotency_key="k-1")))
         assert "sent1" in first
         assert seen_keys == ["k-1"]
         assert calls["n"] == 1
@@ -349,7 +358,7 @@ def test_gmail_reply_threads_correctly(monkeypatch):
 
     gs = _patch_gmail_service(monkeypatch, get_message=fake_parent, send_message=fake_send)
     try:
-        out = gf.gmail_reply("m7", "Sure, here you go")
+        out = gf.gmail_reply("m7", "Sure, here you go", confirm=_approve(gf.gmail_reply("m7", "Sure, here you go")))
         assert "r1" in out
         assert seen.get("thread_id") == "th1"
         assert seen.get("in_reply_to") == "<abc123@mail>"
@@ -432,7 +441,7 @@ def test_user_start_requests_readonly(monkeypatch):
 
     monkeypatch.setattr(gmail_api, "_gmail_cfg", lambda: {})
     monkeypatch.setattr(gmail_api, "_user_email", lambda: "me@example.com")
-    monkeypatch.setattr(gmail_api, "_client_pair", lambda: ("cid", "csec"))
+    monkeypatch.setattr(gmail_api, "_client_pair", lambda *a: ("cid", "csec"))
     app = FastAPI()
     app.include_router(gmail_api.router)
     c = TestClient(app, follow_redirects=False)
@@ -561,3 +570,31 @@ def test_user_sync_never_overwrites_agent_email(monkeypatch, tmp_path):
     Scheduler()._sync_gmail_account("user")
     assert gst.get_agent_email() == "maydayishereatwork@gmail.com"
     assert gst.get_history_id("user") == "999"
+
+
+def _approve(pending_json: str) -> str:
+    """Stand-in for the user pressing Yes on the backend-built card (FR-S1)."""
+    import json
+    from backend.core import file_confirm
+    pid = json.loads(pending_json)["pending_id"]
+    file_confirm._PENDING[pid]["approved"] = True
+    return pid
+
+
+def test_send_refused_without_approval_and_token_bound_to_body(monkeypatch):
+    """FR-S1: no token = no send; a token approved for one body cannot send another; tokens are single use."""
+    import backend.functions.gmail_functions as gf
+    sent = []
+    gs = _patch_gmail_service(monkeypatch, send_message=lambda *a, **k: sent.append(a) or {"id": "x"})
+    try:
+        pending = gf.gmail_send("bob@example.com", "Hi", "pay 100")
+        assert "needs_confirmation" in pending and not sent
+        pid = _approve(pending)
+        assert "needs_confirmation" in gf.gmail_send("bob@example.com", "Hi", "pay 900", confirm=pid)   # body changed
+        assert not sent
+        pid = _approve(gf.gmail_send("bob@example.com", "Hi", "pay 100"))
+        assert "Email sent" in gf.gmail_send("bob@example.com", "Hi", "pay 100", confirm=pid)
+        assert "needs_confirmation" in gf.gmail_send("bob@example.com", "Hi", "pay 100", confirm=pid)    # reused
+        assert len(sent) == 1
+    finally:
+        gs._sent_cache.clear()

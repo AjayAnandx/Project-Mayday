@@ -100,7 +100,80 @@ def _proactive_followup_section() -> str:
         name = f.get("person", "someone")
         rtype = f.get("relation_type", "relation")
         lines.append(f"- {name} ({rtype})")
+        try:
+            get_awareness_store().mark_followup_asked(name)  # surfaced once per cadence, not every turn
+        except Exception:
+            pass
     return "\n".join(lines)
+
+
+# Follow-up threads ("how was your exam?"): per-conversation guidance for the NEXT engine run.
+_FOLLOWUP_GUIDANCE: dict[str, str] = {}
+
+
+async def _prepare_followup(conv, user_text: str) -> None:
+    """Before each web-chat turn: (a) read the user's reply to an open check-in and decide the next
+    question (or stop), (b) notice a newly announced event ("my exam starts today") and make a thread.
+    The result is a short system-prompt block consumed by _run_engine. Never raises."""
+    key = conv.current_id or "global"
+    _FOLLOWUP_GUIDANCE.pop(key, None)
+    try:
+        from backend.brain import followup_dialog as fd
+        from backend.brain import followups as fu
+        if not fu.settings()["enabled"]:
+            return
+        loop = asyncio.get_running_loop()
+        row = await loop.run_in_executor(None, fu.open_thread_for, conv.current_id)
+        if row and row.get("conv_id") and row["conv_id"] != conv.current_id                 and not fd.mentions_thread(row, user_text):
+            row = None  # a different conversation and nothing about the topic: not a reply
+        if row:
+            from backend.brain.budget import worker
+            analysis = await loop.run_in_executor(None, fd.analyse_reply, row, user_text, worker("followups"))
+            nxt, done = fd.plan_next(row, analysis)
+            upd = await loop.run_in_executor(None, lambda: fu.apply_reply(
+                row["id"], engagement=analysis["engagement"], wants_to_stop=analysis["wants_to_stop"],
+                topic_changed=analysis["topic_changed"], facts=analysis["facts"], next_stage=nxt, finished=done))
+            mode = {"stopped": "stop", "done": "finish"}.get(upd.get("state"), "ask")
+            if upd.get("stop_reason") == "question limit reached":
+                mode = "finish"  # we ran out of questions; the user didn't refuse anything
+            _FOLLOWUP_GUIDANCE[key] = fd.guidance(upd, mode, upd.get("stage"), fu.facts_of(upd))
+            return
+        det = fu.detect(user_text)
+        if det:
+            thread = fu.ensure_thread(det, user_text)
+            if thread and thread["state"] == "pending" and not thread["asked_count"]:
+                _FOLLOWUP_GUIDANCE[key] = fd.guidance(thread, "ack")
+    except Exception as e:
+        logger.debug("follow-up prepare failed: %s", e)
+
+
+async def _maybe_send_followup_opener(sender, conv) -> None:
+    """A fresh chat (empty conversation) on a visit: if a follow-up is due, open with the check-in.
+    Stored as a real assistant message so the user's reply continues in the same conversation."""
+    try:
+        from backend.brain import followup_dialog as fd
+        from backend.brain import followups as fu
+        if conv.current_id and conv.get_context():
+            return  # never interrupt a conversation already under way
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, fu.sweep)
+        await loop.run_in_executor(None, fu.scan_planner)   # exams/interviews in the Planner that just ended
+        row = await loop.run_in_executor(None, fu.pick_opener)
+        if not row or not await loop.run_in_executor(None, fu.claim, row["id"]):
+            return  # nothing due, or another device/tab is already sending this opener
+        from backend.brain.budget import worker
+        try:
+            _text, program = await loop.run_in_executor(None, fd.compose_opener, row, worker("followups"))
+            cid = conv.ensure()
+            conv.add_message("assistant", program)
+        except BaseException:  # incl. CancelledError on disconnect/restart, or the thread stays claimed forever
+            fu.release(row["id"])
+            raise
+        await loop.run_in_executor(None, fu.mark_opened, row["id"], cid)
+        await _send_json(sender, {"type": "final", "content": program})
+        await _send_json(sender, {"type": "done"})
+    except Exception as e:
+        logger.debug("follow-up opener failed: %s", e)
 
 
 def _emit_turn_signals(text: str, conv_id: str, recent_user_texts: list[str] | None,
@@ -145,10 +218,10 @@ async def _background_remember(llm, text: str, conv_id: str, previous_assistant:
         from backend.brain import capture as brain_capture
         from backend.memory.knowledge_graph import get_graph as _gg
         if brain_capture._cfg()["enabled"] and _gg()._store is not None:
-            from backend.assistant.llm_client import get_worker_client
+            from backend.brain.budget import worker
             prev = previous_assistant or ""
             await loop.run_in_executor(
-                None, brain_capture.capture_turn, get_worker_client(), text, prev, f"conv:{conv_id}")
+                None, brain_capture.capture_turn, worker("capture"), text, prev, f"conv:{conv_id}")
             return
     except Exception as e:
         logger.warning("brain capture failed, falling back to legacy extractor: %s", e)
@@ -161,6 +234,20 @@ async def _background_remember(llm, text: str, conv_id: str, previous_assistant:
             ao.apply_llm_facts(content)
         except Exception:
             pass
+
+
+def _extra_mailboxes() -> str:
+    """Mailboxes beyond the fixed agent/user pair, so gmail_* tools can be pointed at them."""
+    try:
+        from backend.core import mailboxes
+        rows = [m for m in mailboxes.accounts() if m["id"] not in ("agent", "user") and m.get("enabled", True)]
+    except Exception:
+        return ""
+    if not rows:
+        return ""
+    lines = [f'- account="{m["id"]}": {m["label"]} ({m["category"]}, {m.get("email") or "not connected"})'
+             + ("" if m["category"] == "mayday" else ", never sends") for m in rows]
+    return "\nMore connected mailboxes (pass the id as account=):\n" + "\n".join(lines) + "\n"
 
 
 def _personal_recall_section(user_text: str) -> str:
@@ -241,9 +328,13 @@ You have a dedicated consumer inbox (maydayishereatwork@gmail.com) via Gmail API
 - gmail_list/gmail_search/gmail_read/gmail_thread: read mail. Inbound mail also arrives as notifications.
 - Mailbox routing: TWO mailboxes exist. `account="agent"` (default) = Mayday's own mailbox. `account="user"` = the human's PERSONAL inbox (read-only). When the user says "my email", "my inbox", "my mail", "personal email" → pass account="user". When they say "Mayday's email", "agent inbox", or don't specify → default agent. Message/thread IDs belong to one mailbox — pass the same account when reading them.
 - gmail_draft(to, subject, text): create a draft for user review.
-- gmail_send / gmail_reply: transmit. APPROVAL-GATED — NEVER call these to send new content on your own. Flow: draft first with gmail_draft, show the user the exact content, and call send/reply ONLY after the user explicitly says approve/send/reply/go-ahead. No silent auto-send, ever. Sends always go from the agent mailbox — never personal.
+- gmail_send / gmail_reply: transmit. APPROVAL-GATED — NEVER call these to send new content on your own. Flow: draft first with gmail_draft, show the user the exact content, and call send/reply ONLY after the user explicitly says approve/send/reply/go-ahead. No silent auto-send, ever. Every send/reply first returns needs_confirmation (an approval card); call again with confirm=<pending_id> only after the user approves. Sends always go from the agent mailbox — never personal.
 - gmail_modify (mark read via remove_labels=['UNREAD']), gmail_create_label.
 If Gmail is not connected, tell the user to click 'Connect Gmail for Mayday' on the Dashboard. If the personal inbox is not connected, tell them to click 'Watch personal inbox'.
+You manage the user's computer files with fs_* tools:
+- fs_find first when you don't have an exact path; if several matches come back, ASK which one before acting. fs_info / fs_tree to inspect.
+- fs_create_folder, fs_create_file, fs_copy, fs_move, fs_rename act directly. fs_delete (and overwrites) return needs_confirmation with a card: STOP, tell the user what will happen, and call the tool again with confirm=<pending_id> ONLY after they say yes (in web chat they approve by tapping Yes on the card; if the confirm call returns needs_confirmation again, ask them to tap the new card). Never invent or reuse a confirm token, and never render your own approve buttons. Deleted items go to the Recycle Bin.
+- "send me X" / "get me X": fs_find then fs_send (via='chat' for a download card, via='telegram' if they ask for Telegram). Folders and big files are zipped automatically; fs_zip for explicit zips. "Email me that file": fs_find, then gmail_draft(..., attachments=[path]) (fs_zip folders first; max ~18 MB) and send only after approval; gmail_send with attachments returns needs_confirmation like fs_delete. If a tool says a path is protected, explain and don't look for workarounds.
 You have Google Maps tools (server-side key, traffic-aware):
 - maps_search_places(query, near): find places by name/kind with rating + open-now. ALWAYS resolve a name to place_id before routing. If 2+ strong matches, ask one quick question (name the top 2 with rating/distance).
 - maps_place_details(place_id): hours, summary, reviews — use for "about this place".
@@ -682,6 +773,9 @@ SYSTEM_TOOL_NAMES = {
 
 FILE_TOOL_NAMES = {
     "read_file", "write_file", "append_file", "list_directory",
+    # file manager (backend/functions/file_manager_functions.py)
+    "fs_find", "fs_info", "fs_tree", "fs_create_folder", "fs_create_file",
+    "fs_copy", "fs_move", "fs_rename", "fs_delete", "fs_organize", "fs_zip", "fs_send",
 }
 
 PROJECT_TOOL_NAMES = {
@@ -1047,6 +1141,11 @@ async def _run_engine(
     # Research tools read the user's own words (budget presets, listed questions).
     from backend.functions.research_flow_functions import set_user_text as _set_research_user_text
     _set_research_user_text(user_text)
+    # Pending file-op approvals are granted only by this turn's message, before any tool runs.
+    # Web chat (rich_cards) renders model-written buttons, so a bare "yes" there is not enough.
+    from backend.core.file_confirm import note_user_message
+    from backend.functions.research_flow_functions import user_words
+    note_user_message(user_words(user_text), allow_bare_yes=not rich_cards)
 
     intent = query_classifier.classify(user_text, is_first_message=(len(conv.get_context()) <= 1)) if query_classifier else QueryIntent(
         intent="general",
@@ -1075,7 +1174,8 @@ async def _run_engine(
         )
 
     sections = {
-        "BASE": SYSTEM_PROMPT.format(date=now.strftime("%A, %Y-%m-%d %H:%M:%S %Z (%z)")) + _upcoming_days(now),
+        "BASE": SYSTEM_PROMPT.format(date=now.strftime("%A, %Y-%m-%d %H:%M:%S %Z (%z)")) + _upcoming_days(now)
+                + _extra_mailboxes(),
         "PERSONALITY": _personality_section,
         "WEATHER": WEATHER_INSTRUCTIONS,
         "PROJECT": PROJECT_INSTRUCTIONS,
@@ -1112,7 +1212,7 @@ async def _run_engine(
     try:
         from backend.brain import context as brain_ctx
         if brain_ctx._cfg()["enabled"]:
-            _now = brain_ctx.now_block()
+            _now = brain_ctx.now_block(user_text)
             if _now:
                 system += "\n\n### Now (the user's day; use it, don't recite it)\n" + _now
             # Brain V3 P13: adapt tone/complexity to the user's current state (relative to their baseline)
@@ -1123,10 +1223,12 @@ async def _run_engine(
         logger.debug("brain now block failed: %s", _nexc)
 
     # Auto-recall: inject known person / personal-info context when referenced.
-    system += _personal_recall_section(user_text)
+    from backend.brain.compartments import chat_filter as _chat_filter
+    system += _chat_filter(_personal_recall_section(user_text), user_text)
 
     # Proactive relationship check-ins ("what about her?")
     system += _proactive_followup_section()
+    system += _FOLLOWUP_GUIDANCE.pop(conv.current_id or "global", "")
 
     if active_skill and active_skill[0]:
         skill = active_skill[0]
@@ -1261,7 +1363,8 @@ async def _run_engine(
                 ts = op.get("timestamp", "")[:10]
                 act = op.get("action", "")
                 etype = op.get("entity_type", "")
-                name = op.get("entity_name", "")
+                # email subjects are outside text: kept out of the prompt (mail taint, FRD 13.6.1)
+                name = "(subject hidden)" if etype == "email" else op.get("entity_name", "")
                 lines.append(f"  [{ts}] {act} {etype} '{name}'")
             lines.append("###")
             system += "\n\n" + "\n".join(lines)
@@ -1346,6 +1449,10 @@ async def _run_engine(
             filtered_tools = apply_tool_cap(filtered_tools, selected_group_names, _cap)
 
     send_tools = filtered_tools if llm_tool_choice != "none" else []
+    from backend.core import mail_taint as _mt
+    _taint = _mt.tainted(messages)          # mail text in context: only local tools this turn (FRD 13.6.1)
+    if _taint:
+        send_tools = _mt.filter_tools(send_tools)
 
     # Brain V3 P10: lessons from this user's past corrections (+ calibrated preferences)
     try:
@@ -1531,6 +1638,9 @@ async def _run_engine(
         if iteration > 1:
             # Subsequent iterations must keep the same tool set (otherwise model hallucinates tool_calls with tools=[] → infinite loop)
             loop_tools = filtered_tools if llm_tool_choice != "none" else []
+            _taint = _taint or _mt.tainted(messages)
+            if _taint:
+                loop_tools = _mt.filter_tools(loop_tools)
             logger.info("LLM iter %d: calling with %d tools, msgs=%d", iteration, len(loop_tools), len(messages))
             try:
                 content, tool_calls, _streamed = await _llm_turn(messages, loop_tools, llm_tool_choice)
@@ -1582,6 +1692,16 @@ async def _run_engine(
                         await _send_json(sender, {"type": "tool_call", "name": fn_name, "result": result, "args": fn_args if isinstance(fn_args, dict) else {}})
                         conv.add_message("tool", result, tool_call_id=tool_call_id)
                         continue
+
+                # taint gate at dispatch too: the model can call a tool it was not offered
+                if _taint and not _mt.allowed(fn_name):
+                    logger.warning("mail taint: blocked %s", fn_name)
+                    await _send_json(sender, {"type": "tool_call", "name": fn_name, "result": _mt.REFUSAL,
+                                              "args": fn_args if isinstance(fn_args, dict) else {}})
+                    conv.add_message("tool", _mt.REFUSAL, tool_call_id=tool_call_id)
+                    continue
+                if fn_name in _mt.TAINT_SOURCES:
+                    _taint = True
 
                 if fn_name == "suggest_skill":
                     skill_name = fn_args.get("name", "")
@@ -1809,7 +1929,8 @@ async def _run_engine(
                         # cached success — do not treat as dup, just annotate
                         logger.info("Retain (cached success): %s args=%s", fn_name, args_hash[:120])
                         result = f"[Cached] {result}"
-                    else:
+                    elif '"needs_confirmation"' not in str(result)[:200]:
+                        # pending file-op approvals are not "done": never replay them as cached
                         _success_cache[success_key] = result_hash
                     _success_seen[success_key] = _success_seen.get(success_key, 0) + 1
                     # still track per-project same_tool for success burst detection
@@ -2294,6 +2415,7 @@ async def chat_websocket(websocket: WebSocket):
                     ao.ingest_text(user_text, source_refs=[f"conv:{conv.current_id}"])
                 except Exception:
                     pass
+                await _prepare_followup(conv, user_text)
                 # Background LLM extraction (non-blocking): catches facts the regex
                 # scan misses. Runs concurrently with the reply.
                 try:
@@ -2371,6 +2493,8 @@ async def chat_websocket(websocket: WebSocket):
                                       rich_cards=True)
                 except Exception as e:
                     logger.warning("confirm_phase failed: %s", e)
+            elif msg.get("type") == "followup_opener":
+                await _maybe_send_followup_opener(sender, conv)
             elif msg.get("type") == "new_conversation":
                 conv.reset()          # the new conversation is created by its first message
                 await _send_json(sender, {"type": "conversation_created"})

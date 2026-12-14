@@ -284,8 +284,8 @@ def maybe_run(now: datetime | None = None, llm=None, force: bool = False) -> dic
     store._set_meta("intent_last_run", stamp)
     store._set_meta(f"intent_run:{stamp}", stamp)
     if llm is None:
-        from backend.assistant.llm_client import get_worker_client
-        llm = get_worker_client()
+        from backend.brain.budget import worker
+        llm = worker("intents")
     try:
         hyps = infer(llm, items, now)
     except Exception as e:
@@ -329,7 +329,10 @@ def candidates(now: datetime | None = None) -> list[dict]:
             continue
         due = r["horizon"]
         out.append({
-            "type": "intent_prereqs", "source": "intents", "dedupe": f"{r['id']}:{','.join(missing)}",
+            "type": "intent_prereqs", "source": "intents",
+            # one key per GOAL: `missing` is reworded by the model on every run, so keying on it let the
+            # same goal toast every day. Cool down for 3 days and stop after two declines.
+            "dedupe": r["id"], "cooldown_hours": 72, "max_declines": 2,
             "text": f"For \"{r['goal']}\": {', '.join(missing[:3])} — add {'these' if len(missing) > 1 else 'it'} "
                     f"to your Planner?",
             "why": f"You seem to be working towards \"{r['goal'][:80]}\" by {due}, and nothing is planned for "

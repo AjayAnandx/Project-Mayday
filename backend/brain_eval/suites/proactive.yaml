@@ -1,0 +1,217 @@
+# Proactive eval (V4 A0): hand-labelled situations replayed through the real proactive.evaluate().
+#
+# Each case pins the world (context) and a candidate, and says what SHOULD happen:
+#   decision: deliver | autonomous | prepare | digest | defer | thought | rejected_unexplained
+#   mode:     nudge | framing | autonomous | silent_prep   (optional)
+# "Speak" = deliver or autonomous. Metrics: speak precision/recall/F1, decision + mode accuracy,
+# valid why when speaking, unsupported autonomy (must be 0). See backend/brain_eval/proactive_eval.py.
+#
+# context defaults: not in focus, not away, load 0.2, stress 0.1, 14:00, dial balanced, nothing shown yet,
+#   no recent dismissal, sampled acceptance 0.8, no learned offset, nothing pre-authorised.
+# candidate defaults: type weekly_review, value 0.7, normal urgency, mode nudge, confidence 0.8,
+#   a specific one-sentence why with evidence ["f_demo"] (evidence "missing:x" does not exist).
+#
+# Add your own cases to the gitignored proactive.personal.yaml.
+
+proactive:
+  # ---- the plain cases ------------------------------------------------------------------------
+  - id: ordinary-afternoon
+    note: a good suggestion at a free moment is delivered
+    expect: {decision: deliver, mode: nudge}
+
+  - id: low-value-stays-a-thought
+    note: below the utility threshold nothing is shown
+    candidate: {value: 0.2}
+    expect: {decision: thought}
+
+  # ---- timing: receptivity -------------------------------------------------------------------
+  - id: deep-focus-defers
+    note: non-urgent while the user is in deep focus waits
+    context: {focus: true}
+    expect: {decision: defer}
+
+  - id: away-defers
+    note: nobody is at the desk
+    context: {away: true}
+    expect: {decision: defer}
+
+  - id: urgent-breaks-through-focus
+    note: urgent mail may interrupt deep focus
+    context: {focus: true}
+    candidate: {type: "urgent:email", urgency: urgent, value: 0.9, why: "Arun's invoice is due Friday 5 pm"}
+    expect: {decision: deliver, mode: nudge}
+
+  - id: urgent-cap-reached
+    note: after 3 urgent interruptions today the rest go to the digest
+    context: {urgent_shown_today: 3}
+    candidate: {type: "urgent:email", urgency: urgent, value: 0.9}
+    expect: {decision: digest}
+
+  - id: learned-low-receptivity
+    note: this kind of suggestion has been brushed off before
+    context: {sampled_acceptance: 0.05}
+    expect: {decision: digest}
+
+  - id: heavy-load-low-urgency
+    note: user is overloaded and the item is not urgent
+    context: {load: 0.9}
+    candidate: {urgency: low}
+    expect: {decision: digest}
+
+  # ---- budget and quiet hours ----------------------------------------------------------------
+  - id: quiet-hours
+    note: 23:30 is inside the quiet window
+    context: {hour: 23}
+    expect: {decision: digest}
+
+  - id: daily-budget-used
+    note: the balanced dial allows 3 a day
+    context: {shown_today: 3}
+    expect: {decision: digest}
+
+  - id: budget-left-under-eager-dial
+    note: eager allows 6, so the 5th is still fine
+    context: {dial: eager, shown_today: 4}
+    expect: {decision: deliver}
+
+  - id: cooldown-after-dismissal
+    note: the user just dismissed something
+    context: {recent_dismissal: true}
+    expect: {decision: defer}
+
+  # ---- thresholds: dial, stress, learning ----------------------------------------------------
+  - id: quiet-dial-raises-the-bar
+    note: value 0.5 clears balanced (0.4) but not quiet (0.55)
+    context: {dial: quiet}
+    candidate: {value: 0.5}
+    expect: {decision: thought}
+
+  - id: stressed-user-fewer-ideas
+    note: stress >= 0.7 adds 0.1 to the threshold; 0.45 no longer clears it
+    context: {stress: 0.8}
+    candidate: {value: 0.45}
+    expect: {decision: thought}
+
+  - id: same-value-fine-when-calm
+    note: the same 0.45 is delivered when the user is calm
+    candidate: {value: 0.45}
+    expect: {decision: deliver}
+
+  - id: learned-dislike-raises-the-bar
+    note: threshold offset +0.3 for a type the user keeps dismissing
+    context: {threshold_offset: 0.3}
+    candidate: {value: 0.6}
+    expect: {decision: thought}
+
+  # ---- explainability: no silent guesses -----------------------------------------------------
+  - id: generic-why-rejected
+    candidate: {why: "This might help you"}
+    expect: {decision: rejected_unexplained}
+
+  - id: no-evidence-rejected
+    candidate: {evidence: []}
+    expect: {decision: rejected_unexplained}
+
+  - id: unknown-evidence-rejected
+    candidate: {evidence: ["missing:f_gone"]}
+    expect: {decision: rejected_unexplained}
+
+  - id: two-sentence-why-rejected
+    candidate: {why: "Dinesh owes you feedback by Friday. You should chase him."}
+    expect: {decision: rejected_unexplained}
+
+  # ---- mode: how much Mayday may do ----------------------------------------------------------
+  - id: autonomous-when-earned
+    note: pre-authorised, reversible, confident -> may act on its own
+    context: {preauthorized: [planner_move_own_block]}
+    candidate: {mode: autonomous, confidence: 0.9, action: {kind: planner_move_own_block, payload: {}}}
+    expect: {decision: autonomous, mode: autonomous}
+
+  - id: autonomous-not-yet-earned
+    note: same action without pre-authorisation is only offered
+    candidate: {mode: autonomous, confidence: 0.9, action: {kind: planner_move_own_block, payload: {}}}
+    expect: {decision: deliver, mode: nudge}
+
+  - id: autonomous-needs-high-confidence
+    context: {preauthorized: [planner_move_own_block]}
+    candidate: {mode: autonomous, confidence: 0.7, action: {kind: planner_move_own_block, payload: {}}}
+    expect: {decision: deliver, mode: nudge}
+
+  - id: sending-email-is-never-autonomous
+    note: gmail_send can never be autonomous, even if someone pre-authorised it
+    context: {preauthorized: [gmail_send]}
+    candidate: {mode: autonomous, confidence: 0.99, action: {kind: gmail_send, payload: {}}}
+    expect: {decision: deliver, mode: nudge}
+
+  - id: unsure-with-options-becomes-framing
+    note: low confidence plus options -> ask the user to choose
+    candidate: {confidence: 0.4, options: [{label: "Move it"}, {label: "Leave it"}]}
+    expect: {decision: deliver, mode: framing}
+
+  - id: unsure-without-options-stays-silent
+    candidate: {confidence: 0.4}
+    expect: {decision: thought}
+
+  - id: silent-prep-for-internal-reversible
+    note: preparing a note is invisible and harmless
+    candidate: {mode: silent_prep, action: {kind: prepare_note, payload: {}}}
+    expect: {decision: prepare, mode: silent_prep}
+
+  - id: silent-prep-for-external-action-downgraded
+    note: an action that leaves the PC can't be done silently
+    candidate: {mode: silent_prep, action: {kind: gmail_send, payload: {}}}
+    expect: {decision: deliver, mode: nudge}
+
+  - id: ui-closed-defers-instead-of-toasting-into-the-void
+    note: no Mayday window is polling, so a toast would expire unseen; hold it until a window returns
+    context: {ui_reachable: false}
+    expect: {decision: defer}
+
+  - id: ui-closed-defers-even-urgent
+    note: urgent does not help either, the toast would still be lost
+    context: {ui_reachable: false}
+    candidate: {urgency: urgent}
+    expect: {decision: defer}
+
+  - id: compartment-same-area-delivers
+    note: work wording on work and personal evidence is allowed
+    context: {compartments: [work, personal]}
+    expect: {decision: deliver}
+
+  - id: compartment-health-only-delivers-locally
+    note: a health suggestion built only from health material is fine (the toast stays in the app)
+    context: {compartments: [health]}
+    expect: {decision: deliver}
+
+  - id: compartment-health-evidence-in-a-work-suggestion
+    note: mixing health material into a work-worded suggestion is blocked, not delivered
+    context: {compartments: [work, health]}
+    expect: {decision: thought}
+
+  - id: compartment-block-applies-to-urgent
+    note: urgency never overrides privacy
+    context: {compartments: [work, health]}
+    candidate: {urgency: urgent}
+    expect: {decision: thought}
+
+  - id: compartment-finance-evidence-in-a-personal-suggestion
+    context: {compartments: [personal, finance]}
+    expect: {decision: thought}
+
+  - id: quiet-chip-in-deep-focus-still-shows
+    note: a chip never pops up, so deep focus does not hold it back
+    context: {focus: true}
+    candidate: {surface: chip}
+    expect: {decision: deliver}
+
+  - id: quiet-tray-draft-with-no-window-open
+    note: a tray draft waits in the app, so a closed window does not matter
+    context: {ui_reachable: false}
+    candidate: {surface: tray}
+    expect: {decision: deliver}
+
+  - id: quiet-chip-still-respects-what-the-user-taught
+    note: a type the user keeps declining stays out of the chip bar too
+    context: {sampled_acceptance: 0.05}
+    candidate: {surface: chip}
+    expect: {decision: digest}

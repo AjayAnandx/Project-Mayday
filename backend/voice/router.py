@@ -329,10 +329,10 @@ def _brain_voice_turn(state: dict, text: str) -> None:
     try:
         import asyncio as _asyncio
         from backend.api.chat import _background_remember
-        from backend.assistant.llm_client import get_worker_client
+        from backend.brain.budget import worker
         history = state.setdefault("user_history", [])
         _asyncio.get_running_loop().create_task(_background_remember(
-            get_worker_client(), text, state.get("session_id") or "voice",
+            worker("capture"), text, state.get("session_id") or "voice",
             previous_assistant=state.get("last_assistant", ""),
             recent_user_texts=list(history[-3:]), channel="voice"))
         history.append(text[:600])

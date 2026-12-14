@@ -67,3 +67,17 @@ approval_gates.json
 
 # local data backups
 backups/
+mayday.db
+mayday.db-wal
+mayday.db-shm
+projects.db*
+music_history.db*
+gmail_state.db*
+approval_gates.db*
+planner/planner.db*
+
+# runtime state
+brain_sensor.token
+approval_gates.json
+habitus.json
+practices.jsonl

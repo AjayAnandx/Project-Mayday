@@ -72,9 +72,11 @@ def _need_auth_error() -> str:
 
 def _check_account(account: str) -> str | None:
     """Validate the mailbox selector. Returns an error string or None."""
-    if account not in ("agent", "user"):
-        return (f"Invalid account '{account}'. Use account=\"agent\" for Mayday's own mailbox "
-                f"or account=\"user\" for the human's personal inbox.")
+    from backend.core import mailboxes
+    rows = mailboxes.accounts()
+    if not any(m["id"] == account for m in rows):
+        listing = ", ".join(f'"{m["id"]}" ({m["label"]}, {m["category"]})' for m in rows)
+        return f"Invalid account '{account}'. Connected mailboxes: {listing}."
     return None
 
 
@@ -194,7 +196,8 @@ def gmail_thread(thread_id: str, account: str = "agent") -> str:
     return "\n".join(lines)
 
 
-def gmail_draft(to: str, subject: str, text: str, html: str | None = None) -> str:
+def gmail_draft(to: str, subject: str, text: str, html: str | None = None,
+                attachments: list | None = None) -> str:
     """Create a Gmail draft for user review (approval gate step 1)."""
     from backend.core.gmail_service import NeedsOAuth, create_draft
     from backend.core.operation_log import get_operation_log
@@ -204,7 +207,7 @@ def gmail_draft(to: str, subject: str, text: str, html: str | None = None) -> st
     if subject is None or text is None:
         return "Missing required parameter: subject and text"
     try:
-        d = create_draft(to, subject or "", text or "", html=html)
+        d = create_draft(to, subject or "", text or "", html=html, attachments=attachments)
     except NeedsOAuth:
         return _need_auth_error()
     except Exception as e:
@@ -220,8 +223,11 @@ def gmail_draft(to: str, subject: str, text: str, html: str | None = None) -> st
 
 def gmail_send(to: str, subject: str, text: str, html: str | None = None,
                cc: list | None = None, bcc: list | None = None,
-               idempotency_key: str | None = None) -> str:
-    """Send email. CALL ONLY AFTER the user explicitly approved a shown draft."""
+               idempotency_key: str | None = None, attachments: list | None = None,
+               confirm: str = "") -> str:
+    """Send email. CALL ONLY AFTER the user explicitly approved a shown draft.
+    Every send needs a code-enforced, single-use approval (core/file_confirm.py, FRD FR-S1) bound to these exact
+    recipients, subject, body (SHA-256) and files; the card shows those stored fields, never model text."""
     from backend.core.gmail_service import NeedsOAuth, send_message
     from backend.core.operation_log import get_operation_log
 
@@ -229,10 +235,23 @@ def gmail_send(to: str, subject: str, text: str, html: str | None = None,
         return "Missing required parameter: to"
     if subject is None or text is None:
         return "Missing required parameter: subject and text"
+    import re
+    from backend.core import file_confirm
+    if attachments:
+        files = [x.strip() for x in re.split(r"\n|\s\|\s", attachments)] if isinstance(attachments, str) \
+            else [str(x).strip() for x in attachments]
+        attachments = [x for x in files if x]
+    who = {"to": str(to), "cc": cc or [], "bcc": bcc or [], "subject": subject, "sha": _sha(text, html)}
+    if not file_confirm.consume(confirm, "email", attachments or [], who):
+        rcpt = ", ".join([str(to)] + [str(x) for x in (cc or []) + (bcc or [])])
+        files_note = f" with {len(attachments)} file(s)" if attachments else ""
+        return file_confirm.request("email", attachments or [], f"Send this email{files_note} to {rcpt}?", extra=who,
+                                    lines=[f"To: {rcpt}", f"Subject: {subject}", (text or "")[:400], *(attachments or [])])
     key = idempotency_key or f"mayday-{uuid.uuid4().hex[:12]}"
     try:
         sent = send_message(to, subject or "", text or "", html=html, cc=cc,
-                            account="agent", idempotency_key=key)
+                            account="agent", idempotency_key=key,
+                            attachments=attachments)
     except NeedsOAuth:
         return _need_auth_error()
     except Exception as e:
@@ -246,8 +265,14 @@ def gmail_send(to: str, subject: str, text: str, html: str | None = None,
     return f"Email sent{cached} to {to} — subject '{subject}' (id: {mid})."
 
 
-def gmail_reply(message_id: str, text: str, html: str | None = None) -> str:
-    """Reply in-thread. CALL ONLY AFTER the user explicitly approved the reply text."""
+def _sha(text: str | None, html: str | None = None) -> str:
+    import hashlib
+    return hashlib.sha256(f"{text or ''}\x00{html or ''}".encode()).hexdigest()
+
+
+def gmail_reply(message_id: str, text: str, html: str | None = None, confirm: str = "") -> str:
+    """Reply in-thread. CALL ONLY AFTER the user explicitly approved the reply text. Needs the same single-use
+    approval as gmail_send (FR-S1), bound to the parent message, recipient and body hash."""
     from backend.core.gmail_service import NeedsOAuth, get_message, send_message
     from backend.core.operation_log import get_operation_log
 
@@ -269,6 +294,11 @@ def gmail_reply(message_id: str, text: str, html: str | None = None) -> str:
     subject = h.get("Subject", "")
     if subject and not subject.lower().startswith("re:"):
         subject = "Re: " + subject
+    from backend.core import file_confirm
+    who = {"reply_to": message_id.strip(), "to": to, "subject": subject, "sha": _sha(text, html)}
+    if not file_confirm.consume(confirm, "email", [], who):
+        return file_confirm.request("email", [], f"Send this reply to {to}?", extra=who,
+                                    lines=[f"To: {to}", f"Subject: {subject}", (text or "")[:400]])
     try:
         sent = send_message(to, subject, text or "", html=html, thread_id=thread_id or None,
                             in_reply_to=parent_mid or None, account="agent",

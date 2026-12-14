@@ -162,8 +162,8 @@ def run(now: datetime | None = None, llm=None) -> dict:
             break
         budget -= 1
         if llm is None:
-            from backend.assistant.llm_client import get_worker_client
-            llm = get_worker_client()
+            from backend.brain.budget import worker
+            llm = worker("routines")
         wf = induce(llm, cand)
         ok, why = verify(wf, cand, tools or None)
         if not ok:

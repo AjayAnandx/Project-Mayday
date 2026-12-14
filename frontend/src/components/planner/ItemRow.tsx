@@ -1,4 +1,4 @@
-import { AlarmClock, Bell, CalendarDays, Check, Clock, Hourglass, Repeat, Trash2, User } from 'lucide-react'
+import { AlarmClock, AlertTriangle, Bell, CalendarDays, Check, Clock, Hourglass, Repeat, Trash2, User } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { PRIORITY, describeRecurrence, fmtTime, fmtWhen, hasTime, isOverdue } from '../../lib/planner'
 import type { Person, PlannerItem } from '../../types/planner'
@@ -9,6 +9,8 @@ interface ItemRowProps {
   selected?: boolean
   /** show the day as well as the time (lists spanning several days) */
   showDay?: boolean
+  /** title of another item this one overlaps in time */
+  clash?: string
   onOpen: (item: PlannerItem) => void
   onComplete: (item: PlannerItem) => void
   onSnooze?: (item: PlannerItem) => void
@@ -17,7 +19,7 @@ interface ItemRowProps {
 
 const KIND_ICON = { event: CalendarDays, reminder: Bell, waiting: Hourglass, task: null } as const
 
-export function ItemRow({ item, people, selected, showDay = true, onOpen, onComplete, onSnooze, onDelete }: ItemRowProps) {
+export function ItemRow({ item, people, selected, showDay = true, clash, onOpen, onComplete, onSnooze, onDelete }: ItemRowProps) {
   const done = item.status === 'done'
   const overdue = isOverdue(item)
   const person = people.find(p => p.id === item.person_id)
@@ -78,6 +80,11 @@ export function ItemRow({ item, people, selected, showDay = true, onOpen, onComp
             <span className="flex items-center gap-1 text-subtext0">
               <User className="h-3 w-3" />{person?.name ?? 'Someone'}
               {item.follow_up_at && <span className="text-overlay1">· follow up {fmtWhen(item.follow_up_at)}</span>}
+            </span>
+          )}
+          {clash && (
+            <span className="flex items-center gap-1 text-yellow" title={`Overlaps "${clash}"`}>
+              <AlertTriangle className="h-3 w-3" />Overlaps {clash}
             </span>
           )}
           {item.recurrence && (

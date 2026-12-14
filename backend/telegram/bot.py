@@ -81,6 +81,12 @@ async def _handle_free_text(update, context):
 
     sess = get_session(chat_id)
     sess.touch()
+    try:   # A1b: log that a message arrived (its length only, never its content)
+        from backend.brain.watch import note
+        note("telegram", "telegram_message", f"message from your Telegram ({len(text)} characters)",
+             entities={"chars": len(text)}, reason="answered in chat")
+    except Exception:
+        pass
 
     # Ensure engine components are ready
     await sess.ensure_tools()

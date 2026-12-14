@@ -60,5 +60,8 @@ def get_fired_notifications(since: Optional[int] = None):
     """With ?since=N: broadcast mode, every tab/device gets every notification
     ({"seq", "items"}). Without it: legacy drain-on-read list."""
     if since is not None:
-        return get_scheduler().get_fired_since(since)
+        sch = get_scheduler()
+        from backend.brain.proactive import on_ui_poll
+        on_ui_poll(sch.note_poll())  # a window that reappears gets what was held back for it
+        return sch.get_fired_since(since)
     return get_scheduler().get_fired_notifications()

@@ -15,7 +15,6 @@ kind (state in planner/digest_state.json + Gmail idempotency key).
 from __future__ import annotations
 
 import html as _html
-import json
 import logging
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -97,6 +96,13 @@ def build_digest(kind: str, now: datetime | None = None, mark: bool = True) -> d
         if follow:
             sections.append((f"Follow up today ({len(follow)})",
                              [f"{people.get(i.get('person_id') or '', 'Someone')}: {i['title']}" for i in follow]))
+        try:   # business-email FR-B1: replies owed and to chase, across mailboxes
+            from backend.brain.watch.threads import brief_lines
+            mail = brief_lines()
+            if mail:
+                sections.append(("Mail", mail))
+        except Exception:
+            pass
         # Brain V2 P6: open loops from recent conversations (episodes + promises not in Planner)
         try:
             from backend.memory.knowledge_graph import get_graph
@@ -110,7 +116,11 @@ def build_digest(kind: str, now: datetime | None = None, mark: bool = True) -> d
                 from backend.brain.proactive import digest_items
                 batched = digest_items(5, mark=mark)
                 if batched:
-                    sections.append(("Mayday suggests", [f"{b['text']} ({b['why']})" for b in batched]))
+                    shown = [f"{b['text']} ({b['why']})" for b in batched if not b.get("private")]
+                    hidden = sum(1 for b in batched if b.get("private"))
+                    if hidden:
+                        shown.append(f"{hidden} private suggestion{'s are' if hidden != 1 else ' is'} waiting in Mayday")
+                    sections.append(("Mayday suggests", shown))
         except Exception:
             pass
     else:
@@ -140,6 +150,15 @@ def build_digest(kind: str, now: datetime | None = None, mark: bool = True) -> d
         if waiting:
             sections.append((f"Waiting on others ({len(waiting)})",
                              [f"{people.get(i.get('person_id') or '', 'Someone')}: {i['title']}" for i in waiting]))
+        # Proactive V4 A0: once a week (Sunday) say how Mayday itself did
+        if now.weekday() == 6:
+            try:
+                from backend.brain.proactive_health import weekly_lines
+                mine = weekly_lines()
+                if mine:
+                    sections.append(("How Mayday did this week", mine))
+            except Exception:
+                pass
 
     app_url = ((_cfg().get("planner", {}) or {}).get("app_url") or "http://localhost:8771").rstrip("/")
     text = subject + "\n\n" + "\n\n".join(
@@ -163,14 +182,13 @@ def _state_path() -> Path:
 
 
 def _load_state() -> dict:
-    try:
-        return json.loads(_state_path().read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
+    from backend.db.kv import kv_doc
+    return kv_doc(_state_path()).read({}) or {}  # digest_state.db; old JSON imported once
 
 
 def _save_state(state: dict):
-    _state_path().write_text(json.dumps(state, indent=2), encoding="utf-8")
+    from backend.db.kv import kv_doc
+    kv_doc(_state_path()).write(state)
 
 
 def send_digest(kind: str, now: datetime | None = None, to: str | None = None) -> dict:

@@ -19,6 +19,8 @@ except Exception:  # pragma: no cover - environment dependent
 logger = logging.getLogger("dspy.compiler")
 
 from backend.dspy.bridge import DspyBridge, has_pii, reset_bridge
+if dspy is None:
+    raise SystemExit("dspy is not installed: pip install 'dspy>=3.0.0'")
 from backend.dspy.modules import (
     HumanSynthesizer,
     IntentRouter,

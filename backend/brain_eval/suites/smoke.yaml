@@ -67,6 +67,14 @@ tools:
   # maps
   - {id: commute, q: "how long to get to the office right now?", expect_any: [maps_route, maps_traffic]}
   - {id: place, q: "find a quiet cafe near me to study", expect_any: [maps_search_places]}
+  # files
+  - {id: file-find, q: "find my resume pdf on this computer", expect_any: [fs_find]}
+  - {id: file-move, q: "move the invoice from Downloads into my Documents folder", expect_any: [fs_move, fs_find]}
+  - {id: file-delete, q: "delete the old screenshots folder from my desktop", expect_any: [fs_delete, fs_find], forbid: [delete_entity, forget]}
+  - {id: file-send, q: "send me the tax return file", expect_any: [fs_send, fs_find]}
+  - {id: file-zip, q: "zip my photos folder and send it to my telegram", expect_any: [fs_send, fs_zip]}
+  - {id: file-organize, q: "clean up my downloads folder", expect_any: [fs_organize, fs_find, fs_tree]}
+  - {id: file-todo-not-file, q: "delete the todo buy milk", expect_any: [plan_delete, plan_complete, plan_list], forbid: [fs_delete]}
   # music
   - {id: music-mood, q: "play something calm, I need to focus", expect_any: [music_play]}
   # weather

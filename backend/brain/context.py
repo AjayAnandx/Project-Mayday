@@ -323,10 +323,11 @@ def retrieve(text: str, recent_user_texts: list[str] | None = None) -> str:
                 kg._store.touch(used_ids)          # recall is reinforcement (decay.py)
             except Exception:
                 pass
-    return redact("\n".join(lines))
+    from backend.brain.compartments import chat_filter   # A6: health/finance lines only for a message about them
+    return chat_filter(redact("\n".join(lines)), text)
 
 
-def now_block() -> str:
+def now_block(message: str = "") -> str:
     """Short always-on 'now' context: today's plan, overdue, waiting-on, open commitments."""
     parts = []
     try:  # Brain V3 P9: working memory (focus/away/time-block/recent notable signals)
@@ -367,4 +368,5 @@ def now_block() -> str:
                 parts.append("You said you would: " + "; ".join(c["text"] for c in open_c[:3]))
     except Exception:
         pass
-    return redact("\n".join(parts))
+    from backend.brain.compartments import chat_filter
+    return chat_filter(redact("\n".join(parts)), message)

@@ -176,7 +176,7 @@ def query_operations_from_log(action: str | None = None, entity_type: str | None
         ts = op.get("timestamp", "")[:16]
         action = op.get("action", "")
         etype = op.get("entity_type", "")
-        name = op.get("entity_name", "")
+        name = "(subject hidden)" if etype == "email" else op.get("entity_name", "")   # mail taint, FRD 13.6.1
         msg = op.get("user_message", "")
         lines.append(f"  [{ts}] {action} {etype} '{name}'")
         if msg:
@@ -187,7 +187,15 @@ def query_operations_from_log(action: str | None = None, entity_type: str | None
 def unified_search(query: str) -> str:
     from backend.api.search import unified_search as search_api
     result = search_api(q=query, limit=10)
+    # email subjects are outside text: hidden from the model, which keeps web tools usable after a search (13.6.1)
+    _mail_ops = {o["id"] for o in result.get("operations", []) if o.get("entity_type") == "email"}
+    for o in result.get("operations", []):
+        if o["id"] in _mail_ops:
+            o["entity_name"] = "(subject hidden)"
+    result["top"] = [h for h in result.get("top", []) if not (h["kind"] == "operations" and h["id"] in _mail_ops)]
     parts = []
+    if result.get("top"):
+        parts.append("⭐ Best matches:\n" + "\n".join(f"  - [{h['kind']}] {h['title']}" for h in result["top"][:8]))
     if result.get("documents"):
         parts.append("📄 Documents:\n" + "\n".join(f"  - {d['title']} ({d['snippet']})" for d in result["documents"]))
     if result["todos"]:
@@ -357,6 +365,8 @@ def design_write_spec(
 
     return f"Written design_spec.md and architecture.md to {proj_dir}"
 
+
+from backend.functions.file_manager_functions import FS_TOOL_DEFINITIONS, FS_FUNCTIONS, FS_PARAM_ALIASES
 
 LOCAL_TOOL_DEFINITIONS = [
     {
@@ -2220,6 +2230,8 @@ LOCAL_TOOL_DEFINITIONS = [
                     "cc": {"type": "array", "items": {"type": "string"}},
                     "bcc": {"type": "array", "items": {"type": "string"}},
                     "idempotency_key": {"type": "string", "description": "Optional dedup key (auto-generated if omitted)"},
+                    "attachments": {"type": "array", "items": {"type": "string"}, "description": "Local file paths to attach (files only; fs_zip a folder first). Max ~18 MB total. Returns needs_confirmation first."},
+                    "confirm": {"type": "string", "description": "Approval token from a previous needs_confirmation result. Only pass it after the user said yes."},
                 },
                 "required": ["to", "subject", "text"],
             },
@@ -2236,6 +2248,7 @@ LOCAL_TOOL_DEFINITIONS = [
                     "message_id": {"type": "string", "description": "Gmail message ID to reply to"},
                     "text": {"type": "string", "description": "Plain-text reply body"},
                     "html": {"type": "string", "description": "Optional HTML body"},
+                    "confirm": {"type": "string", "description": "Approval token from a previous needs_confirmation result. Only pass it after the user said yes."},
                 },
                 "required": ["message_id", "text"],
             },
@@ -2253,6 +2266,7 @@ LOCAL_TOOL_DEFINITIONS = [
                     "subject": {"type": "string", "description": "Email subject"},
                     "text": {"type": "string", "description": "Plain-text body"},
                     "html": {"type": "string", "description": "Optional HTML body"},
+                    "attachments": {"type": "array", "items": {"type": "string"}, "description": "Local file paths to attach (files only; fs_zip a folder first). Max ~18 MB total."},
                 },
                 "required": ["to", "subject", "text"],
             },
@@ -2268,7 +2282,7 @@ LOCAL_TOOL_DEFINITIONS = [
                 "properties": {
                     "query": {"type": "string", "description": "Gmail query (default 'is:unread')"},
                     "limit": {"type": "integer", "description": "Max messages (default 10, max 50)"},
-                    "account": {"type": "string", "enum": ["agent", "user"], "description": "'agent' Mayday mailbox, 'user' personal inbox"},
+                    "account": {"type": "string", "description": "Mailbox id: 'agent' Mayday mailbox (default), 'user' personal inbox, or another id listed in the system prompt"},
                 },
             },
         },
@@ -2283,7 +2297,7 @@ LOCAL_TOOL_DEFINITIONS = [
                 "properties": {
                     "query": {"type": "string", "description": "Gmail search query"},
                     "limit": {"type": "integer", "description": "Max messages (default 10, max 50)"},
-                    "account": {"type": "string", "enum": ["agent", "user"]},
+                    "account": {"type": "string", "description": "Mailbox id: 'agent' Mayday mailbox (default), 'user' personal inbox, or another id listed in the system prompt"},
                 },
                 "required": ["query"],
             },
@@ -2298,7 +2312,7 @@ LOCAL_TOOL_DEFINITIONS = [
                 "type": "object",
                 "properties": {
                     "message_id": {"type": "string", "description": "Gmail message ID"},
-                    "account": {"type": "string", "enum": ["agent", "user"]},
+                    "account": {"type": "string", "description": "Mailbox id: 'agent' Mayday mailbox (default), 'user' personal inbox, or another id listed in the system prompt"},
                 },
                 "required": ["message_id"],
             },
@@ -2313,7 +2327,7 @@ LOCAL_TOOL_DEFINITIONS = [
                 "type": "object",
                 "properties": {
                     "thread_id": {"type": "string", "description": "Gmail thread ID"},
-                    "account": {"type": "string", "enum": ["agent", "user"]},
+                    "account": {"type": "string", "description": "Mailbox id: 'agent' Mayday mailbox (default), 'user' personal inbox, or another id listed in the system prompt"},
                 },
                 "required": ["thread_id"],
             },
@@ -2859,6 +2873,7 @@ def get_tool_definitions(mcp_tools: list[dict] | None = None) -> list[dict]:
     tools.extend(PLANNER_TOOL_DEFINITIONS)
     tools.extend(RESEARCH_FLOW_TOOL_DEFINITIONS)
     tools.extend(PLAYWRIGHT_TOOL_DEFINITIONS)
+    tools.extend(FS_TOOL_DEFINITIONS)
     from backend.assistant.exa_tools import EXA_TOOL_DEFINITIONS
     for td in EXA_TOOL_DEFINITIONS:
         tools.append({
@@ -2980,9 +2995,9 @@ _PARAM_ALIASES: dict[str, dict[str, str]] = {
     "export_dataset_pdf": {"name": "topic", "project": "topic", "project_name": "topic", "topic_name": "topic", "research_topic": "topic", "store": "store_type", "type": "store_type"},
     "export_research_dataset": {"name": "topic", "project": "topic", "topic_name": "topic"},
     "convert_md_to_pdf": {"path": "md_path", "file": "md_path", "md_file": "md_path", "name": "output_path"},
-    "gmail_send": {"recipient": "to", "email": "to", "address": "to", "body": "text", "message": "text", "content": "text", "title": "subject"},
+    "gmail_send": {"files": "attachments", "attachment": "attachments", "file": "attachments", "recipient": "to", "email": "to", "address": "to", "body": "text", "message": "text", "content": "text", "title": "subject"},
     "gmail_reply": {"id": "message_id", "msg_id": "message_id", "body": "text", "message": "text", "content": "text"},
-    "gmail_draft": {"recipient": "to", "email": "to", "body": "text", "message": "text", "title": "subject"},
+    "gmail_draft": {"files": "attachments", "attachment": "attachments", "file": "attachments", "recipient": "to", "email": "to", "body": "text", "message": "text", "title": "subject"},
     "gmail_list": {"q": "query", "filter": "query", "n": "limit", "count": "limit", "max": "limit", "mailbox": "account", "box": "account"},
     "gmail_search": {"q": "query", "n": "limit", "count": "limit", "mailbox": "account"},
     "gmail_read": {"id": "message_id", "msg_id": "message_id", "mailbox": "account"},
@@ -2996,6 +3011,9 @@ _PARAM_ALIASES: dict[str, dict[str, str]] = {
     "maps_geocode": {"q": "address", "place": "address", "location": "address"},
     "maps_save_place": {"id": "place_id"},
 }
+
+_PARAM_ALIASES.update(FS_PARAM_ALIASES)
+FUNCTION_MAP.update(FS_FUNCTIONS)
 
 _TOOL_DEFAULTS: dict[str, dict[str, object]] = {
     "add_project_note": {"filename": "notes.md"},

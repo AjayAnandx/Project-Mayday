@@ -12,6 +12,8 @@ interface Props {
   expandable?: boolean
   /** The spec is still arriving: render what has parsed so far, no fallback, interactions off. */
   streaming?: boolean
+  /** Mail text is in the conversation: remote images stay off (FRD 13.6.4). */
+  tainted?: boolean
 }
 
 const parser = createParser(library.toJSONSchema(), library.root)
@@ -63,9 +65,9 @@ class CardBoundary extends Component<{ lang: string; children: ReactNode }, { fa
 }
 
 /** Renders an OpenUI spec (backend-built or model-written) and routes its actions into Mayday's existing paths. */
-export function OpenUIBlock({ ui, onSend, onConfirmPhase, expandable = true, streaming = false }: Props) {
+export function OpenUIBlock({ ui, onSend, onConfirmPhase, expandable = true, streaming = false, tainted = false }: Props) {
   const ok = useMemo(() => streaming || renderable(ui.lang), [ui.lang, streaming])
-  const env = useMemo(() => ({ send: (t: string) => onSend?.(t), streaming }), [onSend, streaming])
+  const env = useMemo(() => ({ send: (t: string) => onSend?.(t), streaming, tainted }), [onSend, streaming, tainted])
   if (!ok) return <CardFallback lang={ui.lang} />
 
   const onAction = (event: { type: string; params: Record<string, unknown>; humanFriendlyMessage: string }) => {

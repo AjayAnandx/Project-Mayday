@@ -163,7 +163,8 @@ def _fts_body(props: dict) -> str:
 
 class BrainStore:
     def __init__(self, path: Path | str):
-        self.path = Path(path)
+        from backend.db.database import db_home
+        self.path = db_home(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._conn = sqlite3.connect(str(self.path), check_same_thread=False, isolation_level=None)
@@ -175,7 +176,7 @@ class BrainStore:
         # Tables owned by Brain V3 modules: created here too, so a reader never meets a missing table
         from backend.brain.signals import _SCHEMA as _SIGNALS_SCHEMA
         self._conn.executescript(_SIGNALS_SCHEMA)
-        for mod in ("friction", "prep", "intents", "state", "curiosity"):
+        for mod in ("friction", "prep", "intents", "state", "curiosity", "followups", "budget", "watch.inbox", "watch.threads", "watch.promises", "watch.contacts", "watch.style"):
             try:
                 schema = __import__(f"backend.brain.{mod}", fromlist=["_SCHEMA"])._SCHEMA
                 self._conn.executescript(schema)
@@ -190,7 +191,11 @@ class BrainStore:
     def _ensure_column(self, table: str, column: str, decl: str) -> None:
         cols = {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})").fetchall()}
         if column not in cols:
-            self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+            try:
+                self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+            except sqlite3.OperationalError as e:       # another thread added it between the check and the ALTER
+                if "duplicate column" not in str(e):
+                    raise
 
     def _migrate(self) -> None:
         """Additive schema changes (idempotent)."""
@@ -200,6 +205,17 @@ class BrainStore:
         self._ensure_column("facts", "category", "TEXT")
         self._ensure_column("lessons", "uses", "INTEGER NOT NULL DEFAULT 0")
         self._ensure_column("lessons", "last_used", "TEXT")
+        # business-email Phase 2-4 columns added after the first mail_threads table was created
+        self._ensure_column("mail_threads", "comp", "TEXT")
+        self._ensure_column("mail_threads", "last_msg", "TEXT")
+        for col in ("person_id", "person_name", "link_by", "link_at"):  # mail contact -> known person link
+            self._ensure_column("mail_contacts", col, "TEXT")
+        self._ensure_column("suggestions", "seen_at", "TEXT")  # a visible UI showed it; no receipt = 'unseen'
+        # A6 privacy compartment (work/personal/family/finance/health). NULL = not labelled yet: readers
+        # classify the text on demand; a non-NULL value is an explicit label or override and is never replaced.
+        for table in ("facts", "episodes", "commitments", "intents", "signals", "candidates", "suggestions"):
+            self._ensure_column(table, "compartment", "TEXT")
+        self._ensure_column("worker_calls", "kept_local", "INTEGER NOT NULL DEFAULT 0")  # calls A6 kept off the cloud
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_episodes_kind_day ON episodes(kind, day)")
 
     # ---------------- meta ----------------

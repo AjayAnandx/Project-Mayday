@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8"><title>Mayday context</title>
+<style>body{font:14px system-ui;max-width:560px;margin:24px;color:#222}label{display:block;margin:14px 0 4px;font-weight:600}input,textarea{width:100%;padding:6px;box-sizing:border-box}button{margin-top:14px;padding:6px 14px}small{color:#666}</style>
+<h2>Mayday context</h2>
+<p><small>Sends the page address and title to your own Mayday on this computer, which keeps only the kind of page (travel, shopping, receipt...). Incognito windows are never sent. Browser watching must also be switched on in Mayday's config (<code>brain.sensors.browser: true</code>).</small></p>
+<label for="backend">Mayday address</label><input id="backend" value="http://127.0.0.1:8771">
+<label for="token">Sensor token <small>(the contents of <code>brain_sensor.token</code>)</small></label><input id="token" type="password">
+<label for="block">Never send pages containing <small>(one per line, e.g. a bank's domain)</small></label><textarea id="block" rows="4"></textarea>
+<button id="save">Save</button> <span id="msg"></span>
+<script src="options.js"></script>

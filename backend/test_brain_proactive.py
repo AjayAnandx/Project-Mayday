@@ -100,7 +100,7 @@ def test_g2_focus_defers_and_transition_delivers(env):
     out = pr.submit(cand(), NOON)
     assert out["decision"] == "defer" and env["sched"].sent == []
     env["timing"].focus = None
-    delivered = pr.on_transition()
+    delivered = pr.on_transition(NOON)          # pinned: the real clock would hit quiet hours after 22:30
     assert len(delivered) == 1 and env["sched"].sent
 
 

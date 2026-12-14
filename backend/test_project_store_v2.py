@@ -35,6 +35,11 @@ def _make_store(tmp_projects_dir: Path, tmp_projects_json: Path):
         store._batch_enabled = False
         store._save_timer = None
         store._save_timer_lock = threading.Lock()
+        from backend.db.database import Database
+        store._db = Database(tmp_projects_json.with_name("projects.db"))
+        store._db.conn.executescript(ps._SCHEMA)
+        store._saved = {}
+        store._lock_save = threading.RLock()
         store._init_projects_dir()
         store._register_default_hooks()
         store._rebuild_indexes()
@@ -42,7 +47,7 @@ def _make_store(tmp_projects_dir: Path, tmp_projects_json: Path):
 
 
 def test_event_log_replay():
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         td = Path(td)
         pj = td / "projects.json"
         pdir = td / "projects"
@@ -68,7 +73,7 @@ def test_event_log_replay():
 
 
 def test_checkpoint_resume():
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         td = Path(td)
         s = _make_store(td / "projects", td / "projects.json")
         proj = s.create_project("CheckpointProj")
@@ -101,7 +106,7 @@ def test_checkpoint_resume():
 
 
 def test_subtask_gating():
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         td = Path(td)
         s = _make_store(td / "projects", td / "projects.json")
         proj = s.create_project("ParentChildProj")
@@ -127,7 +132,7 @@ def test_subtask_gating():
 
 
 def test_artifact_offload():
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         td = Path(td)
         s = _make_store(td / "projects", td / "projects.json")
         proj = s.create_project("ArtifactProj")
@@ -152,7 +157,7 @@ def test_artifact_offload():
 
 
 def test_hook_order():
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         td = Path(td)
         s = _make_store(td / "projects", td / "projects.json")
         order = []
@@ -183,7 +188,7 @@ def test_hook_order():
 
 
 def test_trust_gate():
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         td = Path(td)
         s = _make_store(td / "projects", td / "projects.json")
         proj = s.create_project("TrustProj")
@@ -214,7 +219,7 @@ def test_trust_gate():
 
 
 def test_assemble_context_shape():
-    with tempfile.TemporaryDirectory() as td:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         td = Path(td)
         s = _make_store(td / "projects", td / "projects.json")
         proj = s.create_project("CtxProj", description="test goal")

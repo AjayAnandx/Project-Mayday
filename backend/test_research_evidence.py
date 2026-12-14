@@ -186,9 +186,11 @@ def test_legacy_record_migrates_and_imported_rows_collapse(tmp_path):
     kinds = sorted(s["type"] for s in rec["sources"])
     assert kinds == ["imported_file", "web"]                       # 2 fake rows → 1 honest source
     assert rec["data_points"][0]["source_ids"] == rec["data_points"][1]["source_ids"]
-    assert (tmp_path / "research.json.bak").exists()               # migration backed up the original
-    saved = json.loads((tmp_path / "research.json").read_text(encoding="utf-8"))
-    assert "source_ids" in saved["projects"][0]["data_points"][2]
+    assert (tmp_path / "research.json").exists()                   # JSON import leaves the original untouched
+    with mock.patch("backend.core.research_store.load_config", return_value={
+            "data": {"research_path": str(tmp_path / "research.json"), "research_outputs_dir": str(tmp_path / "topics")}}):
+        reloaded = type(store)()                                   # second start reads the migrated rows from the DB
+    assert "source_ids" in reloaded._get_by_topic("Legacy")["data_points"][2]
 
 
 def test_corrupt_file_restores_from_backup_and_is_preserved(tmp_path):
@@ -208,12 +210,11 @@ def test_corrupt_file_restores_from_backup_and_is_preserved(tmp_path):
 
 def test_batch_writes_once():
     store = _store()
-    with mock.patch.object(Path, "write_text", wraps=Path.write_text, autospec=True) as w:
+    with mock.patch.object(store._db, "transaction", wraps=store._db.transaction) as tx:
         with store.batch():
             for i in range(25):
                 store.add_data_point(TOPIC, f"row {i}", str(i))
-        research_writes = [c for c in w.call_args_list if str(c.args[0]).endswith((".tmp", "research.json"))]
-    assert len(research_writes) == 1
+    assert tx.call_count == 1
     assert len(store._get_by_topic(TOPIC)["data_points"]) == 25
 
 
@@ -232,3 +233,15 @@ def test_claim_supported_only_by_a_retracted_paper_is_unsupported():
     ev.score_claim(rec, claim)
     assert claim["status"] == "unsupported" and claim["evidence_level"] == "retracted"
     assert "only retracted sources support this" in claim["confidence_reasons"]
+
+
+def test_only_changed_topic_row_is_rewritten(tmp_path):
+    two = {"projects": [{"id": f"res_{i}", "topic": f"T{i}", "slug": f"t{i}", "type": "market", "status": "active",
+                         "created_at": "x", "updated_at": "x", "tasks": [], "data_points": [], "entities": [],
+                         "findings": []} for i in (1, 2)]}
+    store = _write_and_load(tmp_path / "research.json", tmp_path / "topics", two)
+    store.add_data_point("T1", "a", "1")
+    before = dict(store._saved)
+    store.add_data_point("T1", "b", "2")
+    changed = [k for k in store._saved if store._saved[k] != before[k]]
+    assert changed == ["res_1"]

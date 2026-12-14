@@ -201,3 +201,4 @@ def test_finished_run_goes_through_the_gate_not_straight_to_the_user(monkeypatch
     cu.on_research_finished("Coorg trip", {"status": "completed", "answers": [{"q": "x"}]})
     assert store._rows("SELECT status FROM curiosity WHERE id='cu_x'")[0]["status"] == "done"
     assert submitted and submitted[0]["type"] == "curiosity_brief" and submitted[0]["urgency"] == "low"
+    assert submitted[0]["surface"] == "chip" and "found out about" in submitted[0]["chat_prompt"]

@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from backend.core.config import load_config
+from backend.db.database import Database
 from backend.core.operation_log import get_operation_log
 from backend.memory.knowledge_graph import get_graph
 from backend.core import research_evidence as ev
@@ -19,6 +20,12 @@ logger = logging.getLogger(__name__)
 # Default per-run budget (config.yaml research.budget overrides; per-run overrides win).
 DEFAULT_RUN_BUDGET = {"max_minutes": 10, "max_sources": 40, "max_cost_usd": 0.5}
 BACKUP_INTERVAL_S = 600
+
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS topics(id TEXT PRIMARY KEY, pos INTEGER, topic TEXT, doc TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+"""
 
 
 def _utcnow():
@@ -151,6 +158,9 @@ class ResearchStore:
         self._budget_cfg = dict(DEFAULT_RUN_BUDGET)
         self._budget_cfg.update((cfg.get("research", {}) or {}).get("budget", {}) or {})
         self._migrate_legacy_storage()
+        self._db = Database(self._path.with_name("research.db"))
+        self._db.conn.executescript(_SCHEMA)
+        self._saved: dict[str, str] = {}   # topic id -> serialized doc as last written
         self._load()
         self._backfill_research_node_types()
 
@@ -341,6 +351,29 @@ class ResearchStore:
         return self._path.with_name(self._path.name + ".bak")
 
     def _load(self):
+        c = self._db.conn
+        if c.execute("SELECT 1 FROM meta WHERE key='research_imported'").fetchone():
+            self._projects = [json.loads(r["doc"]) for r in c.execute("SELECT doc FROM topics ORDER BY pos")]
+            self._saved = {p["id"]: self._ser(i, p) for i, p in enumerate(self._projects)}
+            self._normalize_projects()
+            if self._dirty:
+                self._dirty = False
+                self._save()
+            return
+        self._import_failed = False
+        self._load_json()
+        if self._import_failed:
+            return
+        # One-time import: research.json stays on disk untouched as a backup.
+        self._dirty = False
+        self._save()
+        c.execute("INSERT OR REPLACE INTO meta VALUES ('research_imported', ?)", (_utcnow(),))
+
+    @staticmethod
+    def _ser(pos: int, p: dict) -> str:
+        return f"{pos}|" + json.dumps(p, ensure_ascii=False)
+
+    def _load_json(self):
         if not self._path.exists():
             return
         try:
@@ -359,6 +392,7 @@ class ResearchStore:
                 logger.warning("research store restored from %s", self._backup_path())
             except (json.JSONDecodeError, OSError):
                 logger.error("no usable research backup; starting empty (damaged file preserved)")
+                self._import_failed = True  # keep research.json importable on the next start
                 return
         self._projects = data.get("projects", [])
         self._normalize_projects()
@@ -381,11 +415,13 @@ class ResearchStore:
 
     def _maybe_backup(self):
         now = time.monotonic()
-        if self._path.exists() and (self._last_backup == 0.0 or now - self._last_backup >= BACKUP_INTERVAL_S):
+        if self._last_backup == 0.0 or now - self._last_backup >= BACKUP_INTERVAL_S:
+            bak = self._db.path.with_name(self._db.path.name + ".bak")
             try:
-                shutil.copy2(self._path, self._backup_path())
+                bak.unlink(missing_ok=True)
+                self._db.backup(bak)
                 self._last_backup = now
-            except OSError as e:
+            except Exception as e:
                 logger.warning("research backup failed: %s", e)
 
     def _save(self):
@@ -398,28 +434,16 @@ class ResearchStore:
             self._migrate_artifacts_if_needed()
         except Exception:
             pass
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self._path.with_suffix(".tmp")
-        try:
-            tmp.write_text(
-                json.dumps({"projects": self._projects}, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
-            try:
-                tmp.replace(self._path)
-            except OSError:
-                # Windows lock fallback
-                self._path.write_text(tmp.read_text(encoding="utf-8"), encoding="utf-8")
-                try:
-                    tmp.unlink()
-                except Exception:
-                    pass
-        except Exception:
-            # last resort direct write
-            self._path.write_text(
-                json.dumps({"projects": self._projects}, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
+        # Only topics whose content changed are written (one row each), in one transaction.
+        sers = {p["id"]: self._ser(i, p) for i, p in enumerate(self._projects)}
+        with self._db.transaction() as c:
+            for i, p in enumerate(self._projects):
+                if self._saved.get(p["id"]) != sers[p["id"]]:
+                    c.execute("INSERT OR REPLACE INTO topics(id, pos, topic, doc) VALUES (?,?,?,?)",
+                              (p["id"], i, p.get("topic", ""), sers[p["id"]].split("|", 1)[1]))
+            for gone in set(self._saved) - set(sers):
+                c.execute("DELETE FROM topics WHERE id=?", (gone,))
+        self._saved = sers
 
     def _find_index(self, project_id: str) -> int | None:
         for i, p in enumerate(self._projects):

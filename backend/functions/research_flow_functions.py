@@ -260,11 +260,7 @@ def research_add_pdf(topic: str, pdf: str, title: str = "", doi: str = "") -> st
         or next(iter(ps.search(pdf, limit=1)), None)
     if not entry:
         return f"No uploaded PDF matches '{pdf}'. Upload it in Docs first, or use list_pdfs to find its id."
-    meta_path = ps._meta_path(entry["id"])
-    try:
-        pages = json.loads(meta_path.read_text(encoding="utf-8")).get("pages", [])
-    except (OSError, json.JSONDecodeError):
-        pages = []
+    pages = (ps.read_meta(entry["id"]) or {}).get("pages", [])
     text = clean_pdf_text([p.get("text", "") for p in pages])
     if len(text) < 200:
         return f"'{entry.get('filename')}' has no extractable text (scanned PDF?). Run OCR first."

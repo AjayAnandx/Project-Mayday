@@ -70,9 +70,9 @@ _PROMPT = """You maintain the long-term memory of a personal assistant for ONE u
 Read the user's latest message and extract only durable things worth remembering about
 the user and their world. Today is {today}.
 
-Return JSON only: {{"ops": [ ... ]}} with at most {max_ops} items. Item kinds:
+Return JSON only: {{"ops": [ ... ]}} with at most {max_ops} items. Item kinds (the "kind" value is ONLY fact, commitment, idea or alias; habits, preferences and goals are kind "fact" with a category):
 - {{"kind":"fact","subject":"user" | "<person/project/org name>","subject_type":"user|person|project|org|place",
-   "predicate":"<snake_case verb phrase, e.g. lives_in, allergic_to, goal, prefers, routine, decided, works_at, birthday, is>",
+   "predicate":"<snake_case verb phrase, e.g. lives_in, dislikes, goal, prefers, routine, decided, works_at, birthday, is>",
    "object":"<short value>","category":"fact|preference|habit|constraint|value|goal",
    "confidence":0..1,"quote":"<exact words copied from the message>"}}
   category: habit = something done regularly; constraint = a limit on time/money/availability
@@ -86,8 +86,7 @@ Return JSON only: {{"ops": [ ... ]}} with at most {max_ops} items. Item kinds:
 Rules:
 - "quote" MUST be copied word for word from the message (a short span is fine). No paraphrase.
 - Facts about the user use subject "user". Name a person exactly as the user wrote it.
-- Capture: identity, people and relationships, preferences and dislikes, health (allergies, conditions),
-  goals, routines, decisions, work/study, mood that persists (e.g. stressed all week), commitments, ideas.
+- Capture: identity, people and relationships, preferences and dislikes, goals, routines, decisions, work/study, mood that persists (e.g. stressed all week), commitments, ideas.
 - Do NOT capture: questions, requests to the assistant, hypotheticals, small talk, facts about the world,
   or anything the user only asks about.
 - A wish or aim ("I want to clear GATE") is a FACT with predicate "goal", never a commitment.
@@ -163,6 +162,9 @@ def validate(ops: list[dict], text: str, known_names: set[str] | None = None) ->
     for raw in ops[: cfg["max_ops"]]:
         op = {k: _clean(v) if isinstance(v, str) else v for k, v in raw.items()}
         kind = op.get("kind", "")
+        if kind in ("habit", "preference", "constraint", "value", "goal"):
+            # The model often puts the category in "kind"; it is still a fact.
+            op["category"], op["kind"], kind = kind, "fact", "fact"
         quote = op.get("quote", "")
         try:
             conf = max(0.0, min(1.0, float(op.get("confidence", 0))))
@@ -384,6 +386,9 @@ def capture_turn(llm, text: str, previous_assistant: str = "", source_ref: str =
     """Gate -> reflect -> validate -> apply. Synchronous; run it off the event loop."""
     if not _cfg()["enabled"] or not gate(text):
         return {"gated": True, "ops": [], "written": []}
+    from backend.brain import compartments
+    if compartments.enabled() and compartments.is_paused(text):     # the user paused collecting this area
+        return {"gated": True, "paused": True, "ops": [], "written": []}
     from backend.memory.knowledge_graph import get_graph
     kg = get_graph()
     people = known_people(kg)

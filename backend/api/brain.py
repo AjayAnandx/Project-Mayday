@@ -273,6 +273,37 @@ def _accept_ts(ts: str | None) -> str | None:
     return None
 
 
+@router.get("/sensor/commands")
+def sensor_commands(x_brain_token: str | None = Header(default=None)):
+    """What the desktop sensor agent should do now (it runs in the user's session; the backend may not). Each
+    command is handed out once."""
+    if not x_brain_token or not hmac.compare_digest(x_brain_token, ensure_sensor_token()):
+        raise HTTPException(401, "bad sensor token")
+    from backend.brain.commands import drain
+    return {"commands": drain()}
+
+
+class ContextIn(BaseModel):
+    source: str                       # "browser" | "clipboard"
+    url: str = ""
+    title: str = ""
+    text: str = ""
+
+
+@router.post("/context")
+def post_context(body: ContextIn, x_brain_token: str | None = Header(default=None)):
+    """A page the browser extension reports, or text the sensor agent saw on the clipboard (token, localhost).
+    Classified here; only the kind (and domain / short topic) is saved. Both sources are off by default."""
+    if not x_brain_token or not hmac.compare_digest(x_brain_token, ensure_sensor_token()):
+        raise HTTPException(401, "bad sensor token")
+    from backend.brain.ingest import ingest_clip, ingest_page
+    if body.source == "browser":
+        return ingest_page(body.url, body.title)
+    if body.source == "clipboard":
+        return ingest_clip(body.text)
+    raise HTTPException(400, "source must be browser or clipboard")
+
+
 @router.post("/signals")
 def post_signal(body: SignalIn, x_brain_token: str | None = Header(default=None)):
     """Signals from the desktop sensor (token) and the web UI. Backend-only kinds are refused."""
@@ -320,6 +351,21 @@ def sensors_status():
 def signals_recent(kind: str | None = None, minutes: int = 60, limit: int = 200):
     from backend.brain.signals import get_bus
     return {"signals": get_bus().recent(kind, minutes=min(minutes, 60 * 24 * 14), limit=min(limit, 1000))}
+
+
+@router.get("/proactive/health")
+def proactive_health(days: int = 14):
+    """How Mayday is doing at speaking up: acceptance, annoyance, deep-focus pop-ups, undone autonomy,
+    prep/friction timing, worker-call spend, follow-up openers. Each metric has its target and ok."""
+    from backend.brain.proactive_health import compute
+    return compute(days)
+
+
+@router.get("/proactive/eval")
+def proactive_eval_latest():
+    """The newest nightly policy check (labelled cases + your history replayed through today's policy)."""
+    from backend.brain_eval.nightly import latest
+    return latest() or {"ran_at": None, "summary": {}, "deltas": {}, "failures": [], "ok": None}
 
 
 @router.get("/health")
@@ -388,7 +434,69 @@ def thoughts(limit: int = 50, decision: str | None = None):
     return {"thoughts": rows}
 
 
-_OUTCOMES = {"accepted", "edited", "later", "dismissed", "less", "ignored"}
+_OUTCOMES = {"accepted", "edited", "later", "dismissed", "less", "ignored"}  # the user's choices ('seen' is not one)
+
+
+@router.post("/suggestions/{sid}/seen")
+def suggestion_seen(sid: str):
+    """The toast was shown in a visible tab. Idempotent; declared before the {outcome} route."""
+    from backend.brain.ledger import mark_seen
+    if not mark_seen(sid):
+        raise HTTPException(404, "unknown suggestion")
+    return {"ok": True}
+
+
+def _surface_items(channel: str) -> list[dict]:
+    """Open (unanswered, unexpired) suggestions on a quiet surface, newest first, with what can be edited."""
+    import json as _json
+    from datetime import datetime as _dt, timezone as _tz
+    now = _dt.now(_tz.utc).isoformat()
+    store = _store()
+    rows = store._rows("SELECT s.id, s.type, s.text, s.why, s.mode, s.ts, s.compartment, c.gates FROM suggestions s "
+                       "LEFT JOIN candidates c ON c.id = s.candidate_id WHERE s.channel=? AND s.outcome IS NULL "
+                       "AND (s.expires_at IS NULL OR s.expires_at > ?) ORDER BY s.ts DESC LIMIT 20", (channel, now))
+    out = []
+    for r in rows:
+        cand = _json.loads(r.pop("gates") or "{}").get("candidate") or {}
+        action = cand.get("action") or {}
+        payload = action.get("payload") or {}
+        r["has_action"] = bool(action or cand.get("chat_prompt"))
+        r["chat_prompt"] = cand.get("chat_prompt")
+        r["editable"] = {k: str(payload[k]) for k in ("title", "due_at", "start_at", "end_at", "text") if payload.get(k)}
+        r["reply"] = cand.get("reply")      # reply drafts: the three wordings + copy-mode link
+        out.append(r)
+    return out
+
+
+@router.get("/chips")
+def chips():
+    """L1 ambient chips: short-lived, silent, no budget. Click = accept, x = dismiss, ignored = a weak signal."""
+    return {"chips": _surface_items("chip")}
+
+
+@router.get("/tray")
+def tray():
+    """L2 ready-for-you drafts: Approve / Edit / Discard."""
+    return {"tray": _surface_items("tray")}
+
+
+class EditBody(BaseModel):
+    changes: dict[str, str]
+
+
+@router.post("/suggestions/{sid}/edit")
+def suggestion_edit(sid: str, body: EditBody):
+    """Approve a draft after changing it (title / time). Recorded as 'edited', which teaches the type less than a yes."""
+    from backend.brain.ledger import resolve_suggestion
+    from backend.brain.proactive import apply_edit, execute_accepted
+    if not apply_edit(sid, body.changes):
+        raise HTTPException(400, "nothing to edit on this suggestion")
+    if not resolve_suggestion(sid, "edited"):
+        raise HTTPException(404, "unknown suggestion")
+    try:
+        return {"ok": True, "result": execute_accepted(sid, edited=True)}
+    except Exception as e:
+        return {"ok": True, "result": {"done": False, "error": str(e)[:200]}}
 
 
 @router.post("/suggestions/{sid}/{outcome}")
@@ -432,6 +540,58 @@ def choose_option(sid: str, index: int):
         return {"ok": True, "result": execute_accepted(sid, option_index=index)}
     except (IndexError, TypeError):
         raise HTTPException(400, "no such option")
+
+
+# ---------------------------------------------------------------- A1b: what Mayday watched
+@router.get("/watch")
+def watch_log(limit: int = 50):
+    """Every event the watchers looked at (mail first), the decision, and the reason, plus today's tally."""
+    from datetime import datetime as _dt, timezone as _tz
+    from backend.brain.watch import inbox
+    midnight = _dt.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).astimezone(_tz.utc)
+    return {"events": inbox.recent(limit), "today": inbox.day_line(midnight.isoformat())}
+
+
+# ---------------------------------------------------------------- A6 privacy compartments
+class PausedBody(BaseModel):
+    paused: list[str]
+
+
+class LabelBody(BaseModel):
+    kind: str
+    id: str
+    compartment: str | None = None
+
+
+def _compartment_state() -> dict:
+    from backend.brain import compartments as cp
+    return {"enabled": cp.enabled(), "compartments": list(cp.ORDER), "paused": cp.paused(), **cp.overview(),
+            "queue": cp.needs_label()}
+
+
+@router.get("/compartments")
+def compartments_state():
+    """Privacy view: counts per compartment, which are paused, and what Mayday could not place."""
+    return _compartment_state()
+
+
+@router.put("/compartments/paused")
+def compartments_pause(body: PausedBody):
+    from backend.brain import compartments as cp
+    bad = [c for c in body.paused if c not in cp.ORDER]
+    if bad:
+        raise HTTPException(400, f"unknown compartment: {bad}")
+    cp.set_paused(body.paused)
+    return _compartment_state()
+
+
+@router.post("/compartments/label")
+def compartments_label(body: LabelBody):
+    """Give an item an explicit compartment (it beats the rules); null clears it."""
+    from backend.brain import compartments as cp
+    if not cp.label_item(body.kind, body.id, body.compartment):
+        raise HTTPException(400, "unknown item, kind or compartment")
+    return _compartment_state()
 
 
 class ProactiveSettings(BaseModel):
@@ -484,6 +644,13 @@ def actions(limit: int = 50):
         r["evidence"] = _json.loads(r["evidence"] or "[]")
         r.pop("undo_payload", None)
     return {"actions": rows}
+
+
+@router.post("/actions/undo-today")
+def undo_actions_today():
+    """Reverse everything Mayday did on its own since midnight (each action keeps its own 7-day window)."""
+    from backend.brain.proactive import undo_today
+    return undo_today()
 
 
 @router.post("/actions/{aid}/undo")

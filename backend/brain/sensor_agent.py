@@ -121,10 +121,12 @@ def is_locked(exe: str) -> bool:
 def load_settings() -> dict:
     url = os.environ.get("MAYDAY_URL")
     mapping = {k: list(v) for k, v in DEFAULT_CATEGORIES.items()}
+    clipboard = False
     try:
         import yaml
         cfg = yaml.safe_load((REPO / "config.yaml").read_text(encoding="utf-8")) or {}
         s = ((cfg.get("brain") or {}).get("sensors") or {})
+        clipboard = bool(s.get("clipboard", False)) and bool(s.get("enabled", True)) and not s.get("pause", False)
         url = url or s.get("backend_url")
         for cat, exes in (s.get("categories") or {}).items():
             mapping.setdefault(cat, [])
@@ -134,7 +136,7 @@ def load_settings() -> dict:
             url = f"http://127.0.0.1:{port}"
     except Exception:
         url = url or "http://127.0.0.1:8771"
-    return {"url": url.rstrip("/"), "mapping": mapping}
+    return {"url": url.rstrip("/"), "mapping": mapping, "clipboard": clipboard}
 
 
 def read_token() -> str:
@@ -180,6 +182,89 @@ def post(url: str, token: str, value: dict, ts: str | None = None, timeout: floa
         return False
 
 
+# ---------------------------------------------------------------- A1: clipboard (off unless brain.sensors.clipboard)
+CF_UNICODETEXT = 13
+
+
+def clipboard_sequence() -> int:
+    """Windows bumps this number every time the clipboard changes, so polling it costs nothing."""
+    try:
+        return int(user32.GetClipboardSequenceNumber())
+    except Exception:
+        return 0
+
+
+def read_clipboard_text() -> str:
+    """The clipboard as text ('' when it holds anything else or is busy)."""
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    user32.GetClipboardData.restype = ctypes.c_void_p
+    if not user32.OpenClipboard(None):
+        return ""
+    try:
+        h = user32.GetClipboardData(CF_UNICODETEXT)
+        if not h:
+            return ""
+        p = kernel32.GlobalLock(ctypes.c_void_p(h))
+        if not p:
+            return ""
+        try:
+            return ctypes.wstring_at(p)[:20000]
+        finally:
+            kernel32.GlobalUnlock(ctypes.c_void_p(h))
+    finally:
+        user32.CloseClipboard()
+
+
+def clipboard_payload(text: str) -> dict | None:
+    """What to send for copied text, or None. A secret (password, one-time code, key, card number) is dropped HERE,
+    before anything leaves this process; the backend checks again."""
+    from backend.brain.page_kind import looks_secret
+    t = (text or "").strip()
+    if not t or looks_secret(t):
+        return None
+    return {"source": "clipboard", "text": t}
+
+
+def post_context(url: str, token: str, body: dict, timeout: float = 5.0) -> bool:
+    req = urllib.request.Request(f"{url}/api/brain/context", data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", "X-Brain-Token": token})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return 200 <= r.status < 300
+    except Exception:
+        return False
+
+
+# Documents only, never executables or scripts. Same list as backend/brain/commands.py (this file imports
+# only the pure page_kind module from the backend), and the agent re-checks every command it is handed.
+OPEN_EXT = {".pdf", ".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".csv", ".txt", ".md",
+            ".png", ".jpg", ".jpeg", ".gif"}
+
+
+def poll_commands(url: str, token: str, timeout: float = 5.0) -> list[dict]:
+    req = urllib.request.Request(f"{url}/api/brain/sensor/commands", headers={"X-Brain-Token": token})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return list((json.loads(r.read().decode()) or {}).get("commands") or [])
+    except Exception:
+        return []
+
+
+def run_command(cmd: dict, opener=None) -> bool:
+    """Carry out one command from the backend. Only `open` exists: a web page or a document of a known type."""
+    if cmd.get("kind") != "open":
+        return False
+    target = str(cmd.get("target") or "").strip()
+    if target.lower().startswith(("http://", "https://")):
+        import webbrowser
+        return bool((opener or webbrowser.open)(target))
+    p = Path(target)
+    if p.suffix.lower() not in OPEN_EXT or not p.is_file():
+        return False
+    (opener or os.startfile)(str(p))
+    return True
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--once", action="store_true")
@@ -190,6 +275,7 @@ def main(argv=None) -> int:
         print(json.dumps(aggregate(a.window, settings["mapping"]), indent=2))
         return 0
     backlog: list[dict] = []
+    last_clip = clipboard_sequence()           # what is on the clipboard at start is not "copied now"
     while True:
         value = aggregate(a.window, settings["mapping"])
         from datetime import datetime, timezone
@@ -198,6 +284,18 @@ def main(argv=None) -> int:
         while backlog and post(settings["url"], token, backlog[0][1], ts=backlog[0][0]):
             backlog.pop(0)
         del backlog[:-20]                                  # keep at most 5 min while the backend is down
+        if settings.get("clipboard"):
+            seq = clipboard_sequence()
+            if seq != last_clip:
+                last_clip = seq
+                body = clipboard_payload(read_clipboard_text())
+                if body:
+                    post_context(settings["url"], token, body)
+        for cmd in poll_commands(settings["url"], token):
+            try:
+                run_command(cmd)
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":

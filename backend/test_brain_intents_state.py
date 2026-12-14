@@ -97,10 +97,10 @@ def test_maybe_run_throttles():
 
 
 def test_prereq_candidates_skip_planned_items(monkeypatch):
-    now = datetime(2026, 11, 22, 9)
+    now = datetime.now().replace(hour=9, minute=0, second=0, microsecond=0)   # working() compares to the real date
     it.update([{"goal": "Pitch prep for the Orbit investor meeting", "p": 0.9, "evidence": ["p:ev1", "e_x"],
                 "implies": ["final slide deck", "travel booked to Bengaluru", "talking points"],
-                "horizon": "2026-11-26"}])
+                "horizon": (now + timedelta(days=4)).strftime("%Y-%m-%d")}])
     monkeypatch.setattr("backend.core.planner_store.get_planner", lambda: type("P", (), {
         "all_items": lambda self: [{"title": "Finish the slide deck", "status": "open"}]})())
     c = it.candidates(now)

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from backend.core.config import load_config
 from backend.core.search_index import NgramIndex
+from backend.db.kv import kv_doc
 
 logger = logging.getLogger(__name__)
 
@@ -30,29 +31,29 @@ class PDFStore:
         return self._base / "index.json"
 
     def _load_index(self):
-        idx_path = self._index_path()
-        if idx_path.exists():
-            with open(idx_path, "r", encoding="utf-8") as f:
-                raw = json.load(f)
-            self._idx = raw if isinstance(raw, list) else []
-        else:
-            self._idx = []
+        self._kv = kv_doc(self._index_path())  # pdfs/index.db; old index.json imported once
+        raw = self._kv.read([])
+        self._idx = raw if isinstance(raw, list) else []
 
         self._ngram = NgramIndex(3)
         for entry in self._idx:
-            meta_path = self._meta_path(entry["id"])
-            if meta_path.exists():
-                try:
-                    with open(meta_path, "r", encoding="utf-8") as f:
-                        meta = json.load(f)
-                    text = " ".join(p["text"] for p in meta.get("pages", []))
-                    self._ngram.add(entry["id"], text)
-                except Exception as e:
-                    logger.warning("Failed to load meta for %s: %s", entry["id"], e)
+            meta = self.read_meta(entry["id"])
+            if meta:
+                self._ngram.add(entry["id"], " ".join(p["text"] for p in meta.get("pages", [])))
 
     def _save_index(self):
-        with open(self._index_path(), "w", encoding="utf-8") as f:
-            json.dump(self._idx, f, indent=2, default=str)
+        self._kv.write(self._idx)
+
+    def read_meta(self, doc_id: str) -> dict | None:
+        """Page text + PDF metadata, from SQLite; an old <id>_meta.json is imported on first read."""
+        meta = self._kv.get(f"meta:{doc_id}")
+        if meta is None and self._meta_path(doc_id).exists():
+            try:
+                meta = json.loads(self._meta_path(doc_id).read_text(encoding="utf-8"))
+                self._kv.put(f"meta:{doc_id}", meta)
+            except (OSError, json.JSONDecodeError) as e:
+                logger.warning("Failed to load meta for %s: %s", doc_id, e)
+        return meta
 
     def _meta_path(self, doc_id: str) -> Path:
         return self._base / f"{doc_id}_meta.json"
@@ -118,8 +119,7 @@ class PDFStore:
                 "pages": pages,
                 "needs_ocr": needs_ocr,
             }
-            with open(self._meta_path(doc_id), "w", encoding="utf-8") as f:
-                json.dump(meta, f, indent=2, default=str)
+            self._kv.put(f"meta:{doc_id}", meta)
 
             entry = {
                 "id": doc_id,
@@ -139,6 +139,31 @@ class PDFStore:
             self._ngram.add(doc_id, all_text)
 
             return {"status": "created", **entry}
+
+    def attach_transcription(self, doc_id: str, page_texts: list[str]) -> bool:
+        """Give an image-only document (photos of paper) its text: ``page_texts[i]`` is page i+1.
+
+        The text lives in the stored page data, not in the PDF, so any script (Tamil, Hindi...) works.
+        Updates search and the summary; clears ``needs_ocr``."""
+        with self._lock:
+            entry = next((e for e in self._idx if e["id"] == doc_id), None)
+            meta = self.read_meta(doc_id) if entry else None
+            if meta is None:
+                return False
+            pages = meta.get("pages", [])
+            for i, page in enumerate(pages):
+                if i < len(page_texts):
+                    page["text"] = page_texts[i] or ""
+            has_text = any(len((p.get("text") or "").strip()) >= 50 for p in pages)
+            meta["needs_ocr"] = not has_text
+            self._kv.put(f"meta:{doc_id}", meta)
+            entry["needs_ocr"] = meta["needs_ocr"]
+            first = (pages[0].get("text") or "").strip() if pages else ""
+            entry["summary"] = (first[:500].rsplit(" ", 1)[0] if len(first) > 500 else first)
+            self._save_index()
+            self._ngram.remove(doc_id)
+            self._ngram.add(doc_id, " ".join(p.get("text", "") for p in pages))
+            return True
 
     def rename(self, doc_id: str, new_filename: str) -> bool:
         with self._lock:
@@ -161,11 +186,9 @@ class PDFStore:
             return None
 
     def get_text(self, doc_id: str, pages: list[int] | None = None) -> str | None:
-        meta_path = self._meta_path(doc_id)
-        if not meta_path.exists():
+        meta = self.read_meta(doc_id)
+        if meta is None:
             return None
-        with open(meta_path, "r", encoding="utf-8") as f:
-            meta = json.load(f)
         page_list = meta.get("pages", [])
         if pages:
             page_set = set(pages)
@@ -201,6 +224,7 @@ class PDFStore:
             self._ngram.remove(doc_id)
             self._save_index()
             self._pdf_path(doc_id).unlink(missing_ok=True)
+            self._kv.delete(f"meta:{doc_id}")
             self._meta_path(doc_id).unlink(missing_ok=True)
             return True
 

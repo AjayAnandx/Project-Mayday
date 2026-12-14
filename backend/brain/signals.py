@@ -44,6 +44,8 @@ KINDS: dict[str, str] = {
     # environmental / temporal
     "device_state": "desktop", "location_place": "location", "traffic_delay": "backend",
     "urgent_message": "backend", "weather_change": "backend",
+    # A1 context (both off unless the collector is switched on in config)
+    "page_view": "browser", "clipboard": "clipboard",
 }
 
 _FORBIDDEN_KEYS = {"title", "window_title", "url", "path", "text", "content", "body", "lat", "lon",
@@ -66,6 +68,7 @@ def _cfg() -> dict:
     return {"enabled": bool(c.get("enabled", True)), "pause": bool(c.get("pause", False)),
             "desktop": bool(c.get("desktop", True)), "ui": bool(c.get("ui", True)),
             "location": bool(c.get("location", False)), "backend": True,
+            "browser": bool(c.get("browser", False)), "clipboard": bool(c.get("clipboard", False)),
             "retention_days": int(c.get("retention_days", 14)),
             "flush_seconds": float(c.get("flush_seconds", 5.0))}
 
@@ -203,7 +206,7 @@ class SignalBus:
         cfg = _cfg()
         now = datetime.now(timezone.utc)
         out = {}
-        for coll in ("backend", "desktop", "ui", "location"):
+        for coll in ("backend", "desktop", "ui", "location", "browser", "clipboard"):
             t = last.get(coll)
             age = (now - datetime.fromisoformat(t)).total_seconds() if t else None
             out[coll] = {"enabled": cfg.get(coll, True) and not cfg["pause"], "last_seen": t,

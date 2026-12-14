@@ -38,27 +38,7 @@ def unified_search(q: str = Query("", min_length=1), limit: int = 20):
 
     events = store.list_events(query=q)
 
-    store._ensure_conv_text_index()
-    conv_ids = {doc_id for doc_id, _ in store._conv_text_idx.search(q, limit * 5)}
-    conversations = []
-    for c in store._conv_idx.values():
-        if c["id"] not in conv_ids:
-            continue
-        if len(conversations) >= limit:
-            break
-        conv = store.get_conversation(c["id"])
-        if not conv:
-            continue
-        text = conv.get("title", "") or ""
-        for m in conv.get("messages", []):
-            text += " " + (m.get("content") or "")
-        snippet = _snippet(text, q)
-        conversations.append({
-            "id": conv["id"],
-            "title": conv.get("title", "Untitled"),
-            "date": c.get("date", conv.get("created_at", ""))[:10],
-            "snippet": snippet,
-        })
+    conversations = store.search_conversations(q, limit)
 
     graph_nodes = []
     for node in kg.search(q):
@@ -87,7 +67,7 @@ def unified_search(q: str = Query("", min_length=1), limit: int = 20):
 
     project_results = get_project_index().search(q, limit)
 
-    return {
+    result = {
         "todos": [
             {
                 "id": t["id"],
@@ -139,6 +119,22 @@ def unified_search(q: str = Query("", min_length=1), limit: int = 20):
             for r in project_results
         ],
     }
+    result["top"] = _merge_top(result, limit)
+    return result
+
+
+# Result keys that hold hits, with the field that names each hit.
+_TOP_KINDS = {"todos": "title", "events": "title", "conversations": "title", "graph_nodes": "label",
+              "operations": "entity_name", "documents": "title", "research": "topic", "projects": "rel_path"}
+
+
+def _merge_top(result: dict, limit: int) -> list[dict]:
+    """One list across all stores: reciprocal-rank fusion of each store's own ranking (rank 1 of every store first)."""
+    from backend.brain.context import _rrf
+    hits = {f"{kind}:{h['id']}": {"kind": kind, "id": h["id"], "title": h.get(name) or "", "snippet": h.get("snippet", "")}
+            for kind, name in _TOP_KINDS.items() for h in result.get(kind, [])}
+    scores = _rrf([[f"{kind}:{h['id']}" for h in result.get(kind, [])] for kind in _TOP_KINDS])
+    return [hits[k] for k in sorted(scores, key=scores.get, reverse=True)[:limit]]
 
 
 @router.get("/prefix")

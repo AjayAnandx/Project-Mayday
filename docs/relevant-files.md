@@ -1,0 +1,104 @@
+# Mayday — relevant files
+
+One line per important file. Moved out of CLAUDE.md.
+
+## Relevant Files
+- `frontend/tailwind.config.js`: Black/green color palette
+- `frontend/src/App.tsx`: Page routing with ChatProvider
+- `frontend/src/components/layout/Sidebar.tsx`: Pill-shaped top nav bar
+- `frontend/src/components/chat/ChatPanel.tsx`: Chat page with pill input + bouncing dots loading
+- `frontend/src/components/chat/MessageBubble.tsx`: Pill-shaped user/assistant/tool bubbles
+- `frontend/src/components/chat/MarkdownRenderer.tsx`: `react-markdown` styled renderer for LLM output
+- `frontend/src/components/todos/TodoPanel.tsx`: Full-page todo list with search/filter
+- `frontend/src/components/calendar/CalendarPanel.tsx`: Full-page month grid with events
+- `frontend/src/components/ui/Button.tsx`: `rounded-full` pill buttons with green accent
+- `frontend/src/components/ui/Input.tsx`: `rounded-xl` inputs with green focus ring
+- `frontend/src/hooks/useChat.ts`: WebSocket hook with auto-reconnect
+- `frontend/src/services/websocket.ts`: ChatWebSocket class
+- `frontend/src/services/api.ts`: Typed REST client
+- `backend/api/chat.py`: WebSocket endpoint with LLM streaming + tool dispatch
+- `backend/assistant/llm_client.py`: Ollama HTTP client
+- `backend/assistant/function_registry.py`: 50+ tool definitions + dispatch (9 todo/event + 5 memory + 3 screenshot + 4 conversation/operations + 3 reminders + `suggest_skill` + `capture_page_screenshot` + 11 system/file + 8 project/task + 8 data analysis pipeline). `dispatch_call` auto-repairs sloppy LLM args: `_PARAM_ALIASES`, `_TOOL_DEFAULTS`, unknown-kwarg stripping, actionable errors listing expected params
+- `backend/assistant/exa_tools.py`: Static tool definitions for 3 Exa search/fetch tools
+- `config.yaml`: Shared config (Ollama, voice, server)
+- `plan.md`: MCP integration architecture and implementation plan
+- `backend/api/screenshots.py`: ScreenshotStore + REST list/delete endpoints + 3 LLM tools
+- `backend/core/data_store.py`: JSON persistence (todos, events) + per-day conversation file storage
+- `backend/core/operation_log.py`: Per-month indexed operation log (record, query, stats, full-text search)
+- `backend/core/search_index.py`: Hash-based n-gram inverted index (NgramIndex) + trie prefix tree (SearchTrie) + TF-IDF ranker (SearchRanker)
+- `backend/core/tool_selector.py`: Inverted group index for LLM tool selection (TF-IDF weighted, BM25 saturation, group-penalty)
+- `backend/memory/knowledge_graph.py`: KnowledgeGraph singleton (JSON persistence, thread-safe)
+- `backend/memory/memory_tools.py`: 5 LLM functions for memory (remember, recall, recall_entity, forget, delete_entity)
+- `backend/core/project_store.py`: Project store with CRUD, lifecycle state machine (active/paused/scrapped), fuzzy matching, task CRUD (add/update/list/get_active), dependency cycle detection, conversation auto-link
+- `backend/functions/project_functions.py`: 8 LLM functions for project + task management (create_project, resume_project, list_projects, update_project_status, add_project_note, add_project_task, update_task_status, list_project_tasks)
+- `backend/functions/document_functions.py`: PDF upload/read/search/list/delete/rename + project copy (copy_to_project)
+- `backend/functions/system_functions.py`: 11 LLM functions for system control + file access (open_application, close_application, set_volume, get_volume, copy_to_clipboard, get_system_info, get_active_window, read_file, write_file, append_file, list_directory)
+- `backend/api/memory.py`: REST API for graph visualization (GET/DELETE nodes)
+- `backend/api/search.py`: Unified search across all 5 data stores
+- `backend/api/dashboard.py`: Dashboard aggregation, weather, AI news
+- `frontend/src/components/brain/BrainPanel.tsx`: Graph page with search/refresh
+- `frontend/src/components/brain/GraphCanvas.tsx`: Cytoscape.js force-directed graph canvas
+- `frontend/src/components/brain/NodeDetail.tsx`: Node detail side panel with connections
+- `frontend/src/components/search/SearchOverlay.tsx`: Ctrl+K search modal with categorized results
+- `frontend/src/hooks/useSearch.ts`: Debounced unified search hook with abort controller
+- `frontend/src/types/search.ts`: TypeScript interfaces for search results
+- `backend/voice/router.py`: Backend voice REST + WebSocket endpoints
+- `backend/voice/deepgram_stt.py`: Deepgram STT WebSocket relay
+- `backend/voice/deepgram_tts.py`: Deepgram TTS REST synthesis
+- `frontend/src/hooks/useVoice.ts`: Browser SpeechRecognition + SpeechSynthesis hook with echo prevention
+- `frontend/src/hooks/useBackendVoice.ts`: Voice mode hook (SpeechRecognition STT + Deepgram/SpeechSynthesis TTS)
+- `frontend/src/components/voice/VoiceMode.tsx`: Full-page voice UI with auto-speak, tab-switch recovery
+- `frontend/src/components/voice/VoiceIndicator.tsx`: Animated voice state indicator
+- `frontend/src/components/voice/VoiceTranscript.tsx`: Live interim transcript display
+- `docs/adr.md`: Architecture Decision Record (15 decisions — backend, frontend, LLM, voice, search, skills)
+- `docs/deployment.md`: Production deployment guide (NSSM, Tailscale, Ollama service, env setup)
+- `backend/core/config.py`: YAML config loader with `.env` + env var fallback for secrets
+- `backend/core/tool_selector.py`: Inverted group index for LLM tool selection (TF-IDF weighted, BM25 saturation, group-penalty)
+- `backend/assistant/skill_manager.py`: SkillManager — scan SKILL.md files, registry, apply
+- `frontend/src/components/chat/SkillSuggestionCard.tsx`: Skill suggestion card with Confirm/Dismiss
+- `backend/assistant/mcp_server_opencode.py`: opencode wrapper MCP server (bash, write, read, edit, glob, grep, stop tools) with background process management
+- `backend/assistant/selenium_tools.py`: Selenium browser tools (navigate, screenshot, page description) used by `capture_page_screenshot` interception
+- `opencode.json`: opencode permission config for MCP tools
+- `frontend/src/hooks/useDocuments.ts`: Document CRUD + search hook
+- `frontend/src/components/documents/DocumentPanel.tsx`: Document list with viewer modal
+- `frontend/src/types/document.ts`: TypeScript interfaces for documents
+- `backend/core/project_runner.py`: Subprocess sandbox manager (allowlist, PID tracking, dev servers)
+- `backend/core/sandbox.py`: 11 sandbox LLM tools (start/exec/stop/status/file ops/sync/host projects)
+- `backend/core/component_store.py`: Reusable UI component CRUD (JSON-backed)
+- `backend/core/dev_monitor.py`: Dev server health pinger + auto-restart
+- `backend/core/evolution.py`: Post-build iteration analysis
+- `backend/core/query_classifier.py`: Regex intent classifier for query routing
+- `backend/core/local_playwright.py`: Direct Playwright wrapper (navigate, screenshot, interact)
+- `backend/assistant/playwright_runner.py`: Thin Playwright adapter for LLM dispatch
+- `backend/assistant/playwright_tools.py`: Static tool defs for 7 Playwright actions
+- `backend/functions/browser_functions.py`: Browser automation LLM tools
+- `backend/functions/scaffold_functions.py`: UI scaffold + component store LLM tools
+- `backend/functions/visual_testing.py`: Visual diff + element check LLM tools
+- `backend/core/research_store.py`: ResearchStore — config-path JSON store (`data.research_path`), topics under `topics\{slug}\` with `notes/*.md` + `outputs/`, graph `research:` nodes, promote-to-project, legacy migration
+- `backend/core/research_index.py`: Folder-level NgramIndex/SearchRanker over topic metadata + notes/report/artifact full text (auto-rebuild on store save)
+- `backend/core/report_generator.py`: Markdown report builder + chart JSON generator
+- `backend/functions/research_functions.py`: 12 LLM tools for research (create/resume/list/update_status/add_data_point/add_entity/add_finding/generate_report/generate_chart/add_research_note/list_research_notes/search_research/promote_research_to_project)
+- `backend/api/research.py`: REST endpoints for research records + notes + promote
+- `backend/test_research_store.py`: 10 tests — mocked store/config/op-log, zero repo pollution
+- `backend/test_dispatch_repair.py`: 13 tests — tool-call argument repair (aliases, defaults, unknown-kwarg stripping, actionable errors) via `dispatch_call`
+- `backend/functions/data_import.py`: Excel/CSV parse → structured data → `data_points` LLM tools (import_data, import_data_to_store, list_imported_files, save_uploaded_file)
+- `backend/functions/data_export.py`: `export_research_dataset` → CSV in `uploads/` (+ list_research_outputs)
+- `backend/functions/web_research.py`: `web_search_and_fetch` / `extract_data_from_sources` LLM tools (Exa search + LLM extraction)
+- `backend/core/extraction_pipeline.py`: Web search → extract → structure → store pipeline (schema/column normalization, column type hints)
+- `backend/core/project_index.py`: Folder-level NgramIndex/SearchRanker over all project files (lazy refresh ≤15s, skips heavy dirs)
+- `backend/api/data_import.py`: REST endpoints for Excel/CSV upload, parse, import-to-store, file listing
+- `backend/test_data_pipeline.py`: 13 regression tests — schema normalization, chart numeric robustness, batch value coercion
+- `backend/test_data_export.py` / `backend/test_dup_guard.py` / `backend/test_project_index.py`: dataset export, 3× identical tool-call loop guard, project folder search
+- `frontend/src/components/data/AnalysisPanel.tsx`: Data workspace (Import / Web Research / Data Points / Charts tabs)
+- `frontend/src/components/data/DataImportPanel.tsx`: Excel/CSV drag-drop upload + preview + import-to-store
+- `frontend/src/hooks/useDataAnalysis.ts`: Data analysis state management hook
+- `frontend/src/types/data-import.ts` / `frontend/src/types/project.ts`: Data import + project data_point types
+- `docs/brain.md`: Brain V2 developer guide (storage, capture, recall, tools, reflection, config, eval)
+- `backend/brain/store.py`: SQLite store (graph rows, FTS5, facts/episodes/commitments/ideas/aliases/profile/embeddings/tool_log)
+- `backend/brain/capture.py` / `context.py` / `tools.py` / `reflection.py`: Brain V2 capture, recall, tool planner, nightly+weekly reflection
+- `backend/api/brain.py`: Learned feed REST (`/api/brain/learned`, confirm/reject/edit) + `/api/brain/tools/stats`
+- `backend/brain_eval/`: Brain evaluation harness (`python -m backend.brain_eval.run`)
+- `backend/memory/sensitivity.py`: `is_sensitive` / `redact` for prompts
+- `backend/memory/cleanup_graph.py`: one-time graph clean-up / alias merge (dry run by default)
+- `frontend/src/components/brain/LearnedFeed.tsx` + `hooks/useLearned.ts`: Learned feed UI
+- `DSPY.txt`: Detailed DSPy Module A (Report Synthesis) / Module B (RL Multi-Hop Research Agent) implementation plan — PLANNED, no code yet

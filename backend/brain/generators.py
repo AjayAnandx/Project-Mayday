@@ -91,7 +91,13 @@ def routine_due(now: datetime) -> list[dict]:
     return candidates(now)
 
 
-GENERATORS = [commitments_due, learned_review, friction, intent_prereqs, routine_due]
+def goal_assist(now: datetime) -> list[dict]:
+    """A2: what the last ~45 minutes of browsing / copying suggest the user is trying to do (quiet chips and drafts)."""
+    from backend.brain.episodes_now import candidates
+    return candidates(now)
+
+
+GENERATORS = [commitments_due, learned_review, friction, intent_prereqs, routine_due, goal_assist]
 
 
 def run_all(now: datetime | None = None, force: bool = False, min_interval_s: int = 1800) -> list[dict]:

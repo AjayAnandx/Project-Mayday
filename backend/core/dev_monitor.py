@@ -72,8 +72,21 @@ class DevMonitor:
             return
         if info["restart_count"] >= self.max_restarts:
             logger.error("DevMonitor: %s max restarts (%d) reached — give up", slug, self.max_restarts)
+            try:   # A1b: one row per project per hour, not one per 15-second check
+                from datetime import datetime
+                from backend.brain.watch import note
+                note("dev", "dev_server_down", f"{slug} is still down after {self.max_restarts} restarts",
+                     reason="monitor gave up", ref=f"down:{slug}:{datetime.now():%Y%m%d%H}")
+            except Exception:
+                pass
             return
         info["restart_count"] += 1
+        try:
+            from backend.brain.watch import note
+            note("dev", "dev_server_restarted", f"{slug} was unhealthy: restart attempt {info['restart_count']}",
+                 reason="restarted automatically")
+        except Exception:
+            pass
         backoff = 2 ** (info["restart_count"] - 1)
         logger.info("DevMonitor: restarting %s (attempt %d) after %ds backoff — %s", slug, info["restart_count"], backoff, info["last_cmd"])
         await asyncio.sleep(backoff)

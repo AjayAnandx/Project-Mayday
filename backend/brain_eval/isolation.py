@@ -14,7 +14,7 @@ import backend.memory.multigraph as mgmod
 
 REPO = Path(__file__).resolve().parents[2]
 LIVE_GRAPH = REPO / "memory_graph.json"
-LIVE_DB = REPO / "brain.db"
+LIVE_DB = REPO / "database" / "brain" / "brain.db"
 
 
 class _NoopLog:

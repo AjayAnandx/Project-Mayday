@@ -8,6 +8,8 @@ from datetime import datetime
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 
+from backend.db.kv import kv_doc
+
 logger = logging.getLogger(__name__)
 
 SCREENSHOTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "screenshots")
@@ -21,16 +23,11 @@ class ScreenshotStore:
         self._load_index()
 
     def _load_index(self):
-        if os.path.exists(INDEX_PATH):
-            with open(INDEX_PATH, encoding="utf-8") as f:
-                self._index = json.load(f)
-        else:
-            self._index = {"screenshots": []}
-            self._save_index()
+        self._kv = kv_doc(INDEX_PATH)  # screenshots/index.db; old index.json imported once
+        self._index = self._kv.read({"screenshots": []})
 
     def _save_index(self):
-        with open(INDEX_PATH, "w", encoding="utf-8") as f:
-            json.dump(self._index, f, indent=2)
+        self._kv.write(self._index)
 
     def add_screenshot(self, src_path: str) -> str | None:
         if not os.path.exists(src_path):

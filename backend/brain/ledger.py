@@ -54,6 +54,8 @@ def evidence_exists(eid: str) -> bool:
             return get_store().get_conversation(eid[5:]) is not None
         except Exception:
             return False
+    if eid.startswith("w:") and store is not None:        # an event the watchers logged (A1b)
+        return bool(store._rows("SELECT 1 FROM watch_events WHERE id=?", (eid[2:],)))
     if eid.startswith("i:") and store is not None:
         return bool(store._rows("SELECT 1 FROM intents WHERE id=?", (eid[2:],))) if _has_table(store, "intents") \
             else False
@@ -94,7 +96,8 @@ def validate_why(why: str, evidence: list[str] | None) -> tuple[bool, str]:
 
 
 def log_candidate(*, type: str, text: str, why: str, evidence: list[str], source: str,
-                  decision: str, gates: dict | None = None, reason: str = "", validate: bool = True) -> dict:
+                  decision: str, gates: dict | None = None, reason: str = "", validate: bool = True,
+                  compartment: str | None = None) -> dict:
     """Record a candidate. If the why fails validation the decision becomes rejected_unexplained."""
     if validate:
         ok, why_reason = validate_why(why, evidence)
@@ -102,7 +105,8 @@ def log_candidate(*, type: str, text: str, why: str, evidence: list[str], source
             decision, reason = "rejected_unexplained", why_reason
     row = {"id": "k_" + uuid.uuid4().hex[:12], "ts": _now(), "type": type, "source": source,
            "text": text[:500], "why": (why or "")[:300], "evidence": json.dumps(evidence or []),
-           "gates": json.dumps(gates or {}), "decision": decision, "reason": reason[:200]}
+           "gates": json.dumps(gates or {}), "decision": decision, "reason": reason[:200],
+           "compartment": compartment}
     store = _store()
     if store is not None:
         store._insert("candidates", row)
@@ -110,10 +114,11 @@ def log_candidate(*, type: str, text: str, why: str, evidence: list[str], source
 
 
 def record_suggestion(*, type: str, mode: str, text: str, why: str, channel: str = "toast",
-                      candidate_id: str | None = None, expires_at: str | None = None) -> dict:
+                      candidate_id: str | None = None, expires_at: str | None = None,
+                      compartment: str | None = None) -> dict:
     row = {"id": "g_" + uuid.uuid4().hex[:12], "candidate_id": candidate_id, "ts": _now(), "type": type,
            "mode": mode, "channel": channel, "text": text[:500], "why": why[:300], "expires_at": expires_at,
-           "outcome": None, "outcome_at": None, "latency_s": None}
+           "outcome": None, "outcome_at": None, "latency_s": None, "compartment": compartment}
     _store()._insert("suggestions", row)
     return row
 
@@ -127,8 +132,11 @@ def resolve_suggestion(sid: str, outcome: str) -> dict | None:
     shown = datetime.fromisoformat(rows[0]["ts"])
     latency = (datetime.now(timezone.utc) - shown).total_seconds()
     with store._lock:
-        store._conn.execute("UPDATE suggestions SET outcome=?, outcome_at=?, latency_s=? WHERE id=?",
-                            (outcome, _now(), latency, sid))
+        # a real reaction proves the user saw it; 'ignored'/'unseen' are system labels and prove nothing
+        store._conn.execute(
+            "UPDATE suggestions SET outcome=?, outcome_at=?, latency_s=?, "
+            "seen_at=CASE WHEN ? IN ('ignored','unseen') THEN seen_at ELSE COALESCE(seen_at, ?) END WHERE id=?",
+            (outcome, _now(), latency, outcome, _now(), sid))
     out = dict(rows[0], outcome=outcome, latency_s=latency)
     from backend.brain.feedback import on_suggestion_outcome
     on_suggestion_outcome(out)
@@ -168,20 +176,43 @@ def explain(item_id: str) -> dict | None:
         return None
     r = rows[0]
     ev = r.get("evidence")
-    if ev is None and r.get("candidate_id"):
-        c = store._rows("SELECT evidence FROM candidates WHERE id=?", (r["candidate_id"],))
-        ev = c[0]["evidence"] if c else "[]"
-    return {"id": item_id, "why": r.get("why"), "evidence": json.loads(ev or "[]")}
+    cand = r if table == "candidates" else None
+    if r.get("candidate_id"):
+        c = store._rows("SELECT * FROM candidates WHERE id=?", (r["candidate_id"],))
+        cand = c[0] if c else None
+        if ev is None:
+            ev = cand["evidence"] if cand else "[]"
+    ids = json.loads(ev or "[]")
+    from backend.brain.why import evidence_label, gate_summary
+    out = {"id": item_id, "why": r.get("why"), "evidence": ids, "chips": [evidence_label(e) for e in ids]}
+    if cand:    # the gate trace: why it was shown, held back or kept quiet, in plain sentences
+        out["summary"] = gate_summary(json.loads(cand.get("gates") or "{}"), cand.get("decision") or "",
+                                      cand.get("reason") or "")
+        out["compartment"] = cand.get("compartment")
+    return out
+
+
+def mark_seen(sid: str) -> bool:
+    """A visible UI showed this suggestion. Idempotent; False for an unknown id."""
+    store = _store()
+    rows = store._rows("SELECT seen_at FROM suggestions WHERE id=?", (sid,))
+    if not rows:
+        return False
+    if not rows[0]["seen_at"]:
+        with store._lock:
+            store._conn.execute("UPDATE suggestions SET seen_at=? WHERE id=? AND seen_at IS NULL", (_now(), sid))
+    return True
 
 
 def expire_suggestions(now: datetime | None = None) -> int:
-    """Shown suggestions that expired without a reaction count as 'ignored'."""
+    """Shown suggestions that expired without a reaction: 'ignored' if the user saw them, else 'unseen'
+    (nobody looked, so it is not feedback and must not teach the type to be quieter)."""
     store = _store()
     if store is None:
         return 0
     now_s = (now or datetime.now(timezone.utc)).isoformat()
-    rows = store._rows("SELECT id FROM suggestions WHERE outcome IS NULL AND expires_at IS NOT NULL "
+    rows = store._rows("SELECT id, seen_at FROM suggestions WHERE outcome IS NULL AND expires_at IS NOT NULL "
                        "AND expires_at < ?", (now_s,))
     for r in rows:
-        resolve_suggestion(r["id"], "ignored")
+        resolve_suggestion(r["id"], "ignored" if r["seen_at"] else "unseen")
     return len(rows)

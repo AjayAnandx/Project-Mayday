@@ -8,6 +8,10 @@ import { WeatherWidget } from './WeatherWidget'
 import { AINewsWidget } from './AINewsWidget'
 import { MusicWidget } from './MusicWidget'
 import { GmailBadge } from './GmailBadge'
+import { MailboxesDialog } from './MailboxesDialog'
+import { MailTriage } from './MailTriage'
+import { ChipsBar } from '../brain/ChipsBar'
+import { ReadyTray } from '../brain/ReadyTray'
 import { KpiCard } from './KpiCard'
 import { ActivityChart } from './ActivityChart'
 import { ActivityHeatmap } from './ActivityHeatmap'
@@ -40,6 +44,7 @@ export function DashboardPanel({ onNavigate }: { onNavigate?: (p: Page) => void 
             <h1 className="text-xl sm:text-2xl font-medium text-text tracking-tight">Mayday Overview</h1>
             <div className="flex flex-wrap items-center gap-2">
               <GmailBadge />
+              <MailboxesDialog />
               <span className="hidden md:inline-flex items-center gap-2 px-3 py-1.5 text-xs text-subtext0">
                 <CalendarDays className="h-3.5 w-3.5" />
                 {rangeLabel(30)}
@@ -54,6 +59,12 @@ export function DashboardPanel({ onNavigate }: { onNavigate?: (p: Page) => void 
                 <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               </button>
             </div>
+          </div>
+
+          {/* A4: what Mayday noticed (chips) and drafts it prepared (tray). Each renders nothing when empty. */}
+          <div className="mb-4 space-y-3">
+            <ChipsBar />
+            <ReadyTray />
           </div>
 
           {error && (
@@ -115,6 +126,7 @@ export function DashboardPanel({ onNavigate }: { onNavigate?: (p: Page) => void 
                 {/* Life row — same grid, same card language */}
                 <WeatherWidget weather={weather} />
                 <UpcomingEvents items={data.agenda ?? []} onOpen={go('planner')} />
+                <MailTriage />
                 {data.music ? (
                   <MusicWidget
                     className="md:col-span-2"

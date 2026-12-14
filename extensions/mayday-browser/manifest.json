@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Mayday context",
+  "version": "0.1.0",
+  "description": "Tells your local Mayday which kind of page is open (travel, shopping, receipts...) so it can help. Local only; incognito is never sent.",
+  "permissions": ["tabs", "storage"],
+  "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
+  "background": { "service_worker": "background.js" },
+  "options_page": "options.html",
+  "incognito": "not_allowed"
+}

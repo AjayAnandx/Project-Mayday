@@ -587,6 +587,17 @@ The knowledge graph (`memory_graph.json`) was rewritten whole on every change, w
 
 ---
 
+
+## ADR-18: Move the remaining JSON stores to SQLite (store by store)
+
+**Status:** accepted, built 2026-12-04 (phases 0-6 of the plan in `plan.md`).
+
+**Context:** conversations, operations, research, projects, planner and small state were JSON files rewritten whole on every change (a 666 KB day file per message; 2.9 MB research file per write) and searched with in-memory indexes rebuilt at start.
+
+**Decision:** SQLite per store, same public APIs, one-time import that leaves the JSON untouched. Conversations and operations share `mayday.db`; research, projects, planner and small state use a `.db` beside their own configured path, so each store keeps following its config and tests stay isolated. FTS5 (porter, bm25) replaces the in-memory indexes for conversations and operations.
+
+**Consequences:** writes are single-row (`add_message` 0.5 ms, operation record 0.7 ms); start-up no longer parses every file; search is word-prefix, not substring. Rollback is a code revert plus the untouched JSON. JSON code paths are removed only after about a week without rollbacks. Details: `docs/storage.md`.
+
 ## Summary Statistics
 
 | Metric | Count |

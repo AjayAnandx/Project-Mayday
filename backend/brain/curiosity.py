@@ -173,15 +173,16 @@ def on_research_finished(topic: str, final: dict) -> None:
                     f"{row['question']} (Research tab).",
             "why": f"\"{row['topic']}\" came up in {len(ev)} separate conversations recently.",
             "evidence": ev[:3], "value": 0.5, "urgency": "low", "confidence": 0.8, "mode": "nudge",
-            "expires_in_min": 48 * 60})
+            "expires_in_min": 48 * 60, "surface": "chip",
+            "chat_prompt": f"Show me what you found out about {row['topic']}."})
 
 
 def run_nightly(now: datetime | None = None, llm=None) -> dict:
     if not _cfg()["enabled"]:
         return {"skipped": True}
     if llm is None:
-        from backend.assistant.llm_client import get_worker_client
-        llm = get_worker_client()
+        from backend.brain.budget import worker
+        llm = worker("curiosity")
     try:
         found = discover(llm, now)
     except Exception as e:

@@ -10,6 +10,8 @@ One-click flow:
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import logging
 import secrets
@@ -18,6 +20,8 @@ import urllib.parse
 from pathlib import Path
 
 import httpx
+
+from backend.core import secret_file
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
@@ -94,7 +98,10 @@ _SCOPE_URLS = {
 def _scopes_for(account: str) -> list[str]:
     """Per-account OAuth scopes. Personal slot is ALWAYS readonly."""
     cfg = _gmail_cfg()
-    if account == "user":
+    from backend.core import mailboxes
+    if account not in ("agent", "user"):
+        want = mailboxes.scope(account)               # registry mailboxes: the category decides
+    elif account == "user":
         want = (cfg.get("scopes_user") or "gmail.readonly").strip()
         if want != "gmail.readonly":
             logger.warning("Refusing scopes_user=%r — personal slot is always readonly", want)
@@ -106,8 +113,13 @@ def _scopes_for(account: str) -> list[str]:
     return [_SCOPE_URLS[want], _SCOPE_URLS["userinfo.email"], _SCOPE_URLS["openid"]]
 
 
-def _client_pair() -> tuple[str, str]:
-    cred_path = get_credentials_path()
+def _client_pair(account: str = "agent") -> tuple[str, str]:
+    """client id/secret of the OAuth app this mailbox signs in through (mailbox field oauth_client)."""
+    from backend.core import mailboxes
+    try:
+        cred_path = get_credentials_path((mailboxes.get(account) or {}).get("oauth_client") or "external")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     if not cred_path.exists():
         raise HTTPException(500, f"Gmail credentials.json missing at {cred_path} — see docs/llm-gateway.md setup")
     try:
@@ -137,12 +149,8 @@ def _persist_token(token_path: Path, token_data: dict, client_id: str, client_se
     token_data = dict(token_data)
     token_data.setdefault("client_id", client_id)
     token_data.setdefault("client_secret", client_secret)
-    token_path.parent.mkdir(parents=True, exist_ok=True)
-    token_path.write_text(json.dumps(token_data, indent=2), encoding="utf-8")
-    try:
-        token_path.chmod(0o600)
-    except OSError:
-        pass
+    from backend.core.gmail_service import save_token
+    save_token(token_path, token_data)
 
 
 @router.get("/api/gmail/status")
@@ -168,17 +176,35 @@ def gmail_status():
     }
 
 
+def _known(account: str) -> dict:
+    from backend.core import mailboxes
+    row = mailboxes.get(account)
+    if not row:
+        raise HTTPException(400, f"unknown mailbox {account!r}: add it first (POST /api/mail/accounts)")
+    return row
+
+
+def _expected_email(account: str) -> str:
+    if account == "agent":
+        return _agent_email()
+    if account == "user":
+        return _user_email()
+    from backend.core import mailboxes
+    return (mailboxes.get(account) or {}).get("email", "")
+
+
 @router.get("/api/auth/gmail/start")
 def gmail_auth_start(request: Request, account: str = Query("agent")):
-    if account not in ("agent", "user"):
-        raise HTTPException(400, "account must be agent|user")
-    client_id, _ = _client_pair()
+    _known(account)
+    client_id, _ = _client_pair(account)
     redirect_uri = _redirect_uri(request)
     state = secrets.token_urlsafe(32)
+    verifier = secrets.token_urlsafe(64)          # PKCE (RFC 7636, S256): a stolen code is useless alone
     _prune_states(time.time())
     _OAUTH_STATES[state] = {
         "account": account,
         "redirect_uri": redirect_uri,
+        "verifier": verifier,
         "expires_at": time.time() + _STATE_TTL_S,
     }
     params = {
@@ -190,10 +216,12 @@ def gmail_auth_start(request: Request, account: str = Query("agent")):
         "prompt": "consent",
         "state": state,
         "include_granted_scopes": "true",
+        "code_challenge": base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode(),
+        "code_challenge_method": "S256",
     }
     # login_hint steers the account picker: Mayday mailbox for agent,
     # personal address for the read-only user slot.
-    hint = _agent_email() if account == "agent" else _user_email()
+    hint = _expected_email(account)
     if hint:
         params["login_hint"] = hint
         params["prompt"] = "select_account consent"
@@ -211,7 +239,7 @@ def gmail_auth_callback(code: str = Query(""), state: str = Query("")):
     if not code:
         raise HTTPException(400, "Google returned no code (consent denied?)")
 
-    client_id, client_secret = _client_pair()
+    client_id, client_secret = _client_pair(account)
     redirect_uri = saved.get("redirect_uri") or _redirect_uri()
     try:
         r = httpx.post(
@@ -222,6 +250,7 @@ def gmail_auth_callback(code: str = Query(""), state: str = Query("")):
                 "client_secret": client_secret,
                 "redirect_uri": redirect_uri,
                 "grant_type": "authorization_code",
+                **({"code_verifier": saved["verifier"]} if saved.get("verifier") else {}),
             },
             timeout=30,
         )
@@ -237,10 +266,10 @@ def gmail_auth_callback(code: str = Query(""), state: str = Query("")):
     # Preserve an existing refresh_token if Google omits it on re-consent
     if not token_data.get("refresh_token") and token_path.exists():
         try:
-            old = json.loads(token_path.read_text(encoding="utf-8"))
+            old = secret_file.read_json(token_path)
             if old.get("refresh_token"):
                 token_data["refresh_token"] = old["refresh_token"]
-        except (json.JSONDecodeError, OSError):
+        except (json.JSONDecodeError, OSError, ValueError):
             pass
     _persist_token(token_path, token_data, client_id, client_secret)
 
@@ -252,13 +281,24 @@ def gmail_auth_callback(code: str = Query(""), state: str = Query("")):
     except Exception as e:
         raise HTTPException(502, f"Token saved but getProfile failed: {e}")
     email = (profile.get("emailAddress") or "").strip()
-    expected = _agent_email() if account == "agent" else _user_email()
+    expected = _expected_email(account)
+    from backend.core import mailboxes
+    taken = next((m for m in mailboxes.accounts() if m["id"] != account
+                  and (m.get("email") or "").lower() == email.lower()), None)
+    want_scope = _scopes_for(account)[0]
+    if taken or want_scope not in (token_data.get("scope") or want_scope):
+        try:
+            token_path.unlink()
+        except OSError:
+            pass
+        raise HTTPException(400, f"{email} is already connected as '{taken['label']}'." if taken else
+                            "Gmail access was not granted. Re-click Connect and TICK the Gmail permission box.")
     if expected and email.lower() != expected.lower():
         try:
             token_path.unlink()
         except OSError:
             pass
-        which = "Mayday" if account == "agent" else "personal"
+        which = (mailboxes.get(account) or {}).get("label", account)
         raise HTTPException(
             400,
             f"Wrong account: connected {email} but Mayday expects {expected} ({which}). "
@@ -268,8 +308,10 @@ def gmail_auth_callback(code: str = Query(""), state: str = Query("")):
     # slot owns user_email. Never let a personal reconnect overwrite Mayday's.
     if account == "agent":
         gmail_store.set_agent_email(email)
-    else:
+    elif account == "user":
         gmail_store.set_user_email(email)
+    mailboxes.update(account, email=email.lower())
+    mailboxes.set_status(account, "ok")
     if profile.get("historyId"):
         gmail_store.set_history_id(account, str(profile["historyId"]))
     logger.info("Gmail connected: account=%s email=%s", account, email)
@@ -284,8 +326,7 @@ def gmail_auth_callback(code: str = Query(""), state: str = Query("")):
 @router.get("/api/gmail/messages")
 def gmail_messages(q: str = Query("is:unread"), limit: int = Query(10, ge=1, le=50),
                    account: str = Query("agent")):
-    if account not in ("agent", "user"):
-        raise HTTPException(400, "account must be agent|user")
+    _known(account)
     try:
         data = list_messages(query=q, max_results=limit, account=account)
     except NeedsOAuth as e:
@@ -302,7 +343,7 @@ def gmail_messages(q: str = Query("is:unread"), limit: int = Query(10, ge=1, le=
         if ("insufficientPermissions" in msg or "accessNotConfigured" in msg
                 or "invalid_scope" in msg
                 or "insufficient authentication scopes" in msg.lower()):
-            want = "gmail.modify" if account == "agent" else "gmail.readonly"
+            want = _scopes_for(account)[0].rsplit("/", 1)[-1]
             raise HTTPException(
                 403,
                 f"Gmail token lacks the {want} scope (only basic profile was granted). "
@@ -311,3 +352,154 @@ def gmail_messages(q: str = Query("is:unread"), limit: int = Query(10, ge=1, le=
         raise HTTPException(502, f"Gmail list failed: {e}")
     return {"q": q, "messages": data.get("messages", []),
             "resultSizeEstimate": data.get("resultSizeEstimate", 0)}
+
+
+# ── Mailbox registry (FRD FR-A1, A2, A8) ─────────────────────────────────────
+
+@router.get("/api/mail/accounts")
+def mail_accounts():
+    from backend.core import mailboxes
+    return {"accounts": [{**m, "authenticated": is_authenticated(m["id"]),
+                          "can_send": mailboxes.may_send(m["id"]), "scope": mailboxes.scope(m["id"])}
+                         for m in mailboxes.accounts()],
+            "categories": sorted(mailboxes.CATEGORIES)}
+
+
+@router.post("/api/mail/accounts")
+def mail_account_add(body: dict):
+    from backend.core import mailboxes
+    try:
+        row = mailboxes.add(str(body.get("category", "")), str(body.get("label", "")),
+                            email=str(body.get("email", "")), oauth_client=str(body.get("oauth_client", "external")))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {**row, "connect_url": f"/api/auth/gmail/start?account={row['id']}"}
+
+
+@router.patch("/api/mail/accounts/{account_id}")
+def mail_account_update(account_id: str, body: dict):
+    from backend.core import mailboxes
+    try:
+        return mailboxes.update(account_id, **body)
+    except KeyError:
+        raise HTTPException(404, "no such mailbox")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.delete("/api/mail/accounts/{account_id}")
+def mail_account_remove(account_id: str):
+    from backend.core import mailboxes
+    try:
+        mailboxes.remove(account_id)
+    except KeyError:
+        raise HTTPException(404, "no such mailbox")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"removed": account_id}
+
+
+# ── Phase 2: triaged threads (FR-U2 filter, FR-R4 snooze) ────────────────────
+
+@router.get("/api/mail/threads")
+def mail_threads(mailbox: str | None = None, category: str | None = None, cls: str | None = None,
+                 owed: str | None = None, limit: int = 100):
+    from backend.brain.watch import threads, triage
+    if cls and cls not in triage.CLASSES:
+        raise HTTPException(400, f"cls must be one of {triage.CLASSES}")
+    rows = threads.triaged(mailbox, category, cls, limit)
+    if owed in ("you", "them"):
+        rows = [r for r in rows if r.get("owed") == owed]
+    keep = ("account", "thread_id", "who", "title", "cls", "priority", "reason", "confidence", "check_flag", "by",
+            "last_dir", "last_ts", "owed", "snoozed_until", "mailbox_label", "mailbox_color")
+    # private (health/finance) threads keep their state but not their title
+    return {"threads": [{k: (None if k in ("title", "who") and threads.is_private(r) else r.get(k)) for k in keep}
+                        for r in rows]}
+
+
+@router.post("/api/mail/threads/{account}/{thread_id}/snooze")
+def mail_thread_snooze(account: str, thread_id: str, body: dict):
+    from backend.brain.watch import threads
+    days = body.get("days")
+    if days not in (1, 3, None):
+        raise HTTPException(400, "days must be 1, 3 or null (never)")
+    if not threads.snooze(account, thread_id, days):
+        raise HTTPException(404, "no such thread")
+    return {"snoozed": thread_id, "days": days}
+
+
+# ── Phase 3 / 4: backfill, client files, promises, style profiles ───────────
+
+@router.post("/api/mail/accounts/{account_id}/backfill")
+def mail_backfill(account_id: str):
+    import threading
+    from backend.brain.watch import pipeline
+    _known(account_id)
+    if (pipeline.BACKFILL.get(account_id) or {}).get("status") == "running":
+        return pipeline.BACKFILL[account_id]
+    threading.Thread(target=pipeline.backfill, args=(account_id,), daemon=True, name=f"backfill-{account_id}").start()
+    return {"status": "started"}
+
+
+@router.get("/api/mail/accounts/{account_id}/backfill")
+def mail_backfill_status(account_id: str):
+    from backend.brain.watch import pipeline
+    return pipeline.BACKFILL.get(account_id) or {"status": "idle"}
+
+
+_CLIENT_KEYS = ("hash", "name", "company", "mailboxes", "n_in", "n_out", "last_contact", "person_id", "person_name",
+                "link_by")
+
+
+@router.get("/api/mail/clients")
+def mail_clients(limit: int = 100, person_id: str | None = None):
+    from backend.brain.watch import contacts
+    rows = contacts.for_person(person_id) if person_id else contacts.clients(limit)
+    return {"clients": [{k: c.get(k) for k in _CLIENT_KEYS} for c in rows]}
+
+
+@router.delete("/api/mail/clients/{h}/link")
+def mail_client_unlink(h: str):
+    from backend.brain.watch import contacts
+    if not contacts.unlink(h):
+        raise HTTPException(404, "not linked")
+    return {"unlinked": True}
+
+
+@router.get("/api/mail/clients/{h}/brief")
+def mail_client_brief(h: str):
+    from backend.brain.watch import contacts
+    b = contacts.brief(h=h)
+    if not b:
+        raise HTTPException(404, "no such contact")
+    return b
+
+
+@router.get("/api/mail/promises")
+def mail_promises(account: str | None = None, status: str | None = "open"):
+    from backend.brain.watch import promises
+    rows = promises.listing(account, status)
+    return {"promises": [{**r, "what": "a private promise" if r.get("comp") in ("health", "finance") else r["what"],
+                          "quote": None if r.get("comp") in ("health", "finance") else r["quote"]} for r in rows]}
+
+
+@router.post("/api/mail/promises/{promise_id}/reopen")
+def mail_promise_reopen(promise_id: str):
+    from backend.brain.watch import promises
+    if not promises.reopen(promise_id):
+        raise HTTPException(404, "no closed promise with that id")
+    return {"reopened": promise_id}
+
+
+@router.get("/api/mail/accounts/{account_id}/style")
+def mail_style(account_id: str):
+    from backend.brain.watch import style
+    _known(account_id)
+    return style.get(account_id)
+
+
+@router.put("/api/mail/accounts/{account_id}/style")
+def mail_style_notes(account_id: str, body: dict):
+    from backend.brain.watch import style
+    _known(account_id)
+    return style.set_notes(account_id, str(body.get("notes", ""))[:600])

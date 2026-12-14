@@ -16,6 +16,21 @@ class QueryClassifier:
 
     def __init__(self):
         self._entries = [
+            # File manager: find / move / copy / delete / zip / send files on the PC.
+            # First so greedy build/research/system patterns don't swallow it; patterns
+            # require a file-ish noun so "delete the todo" or "create a project" don't match.
+            ("file", True, "auto",
+             ["BASE", "PERSONALITY"],
+             ["basic", "file"],
+             [r"\b(find|locate|search\s+for|look\s+for|where(?:'s|\s+is))\b[^.?!]{0,50}\b(files?|folders?|directory|pdfs?|docx?|xlsx?|pptx?|photos?|pictures?|images?|videos?|invoices?|resume|downloads?)\b",
+              r"\b(move|copy|rename|delete|remove|trash|erase)\b[^.?!]{0,50}\b(files?|folders?|directory|directories|pdfs?|docx?|xlsx?|photos?|pictures?|images?|videos?|downloads?|zip)\b",
+              r"\b(move|copy|put|save)\b[^.?!]{0,50}\b(to|into|in)\s+(my\s+|the\s+)?(desktop|documents|downloads|pictures|videos|music|folder|drive)\b",
+              r"\b(zip|unzip|compress|archive)\b",
+              r"\b(send|give|get|bring|fetch|retrieve|share)\s+(me\s+)?(the\s+|my\s+|a\s+)?[^.?!]{0,40}\b(file|folder|pdf|zip)\b",
+              r"\b(create|make|add|new)\s+(a\s+|an\s+)?(new\s+)?(folder|directory)\b",
+              r"\b(clean\s*up|tidy|organi[sz]e|sort)\s+(my\s+|the\s+)?(files|downloads|desktop|documents|folder)\b",
+              r"\bmy\s+(downloads|desktop|documents)\s+(folder|directory)\b"]),
+
             ("build", True, "auto",
              ["BASE", "PERSONALITY", "PROJECT", "BUILD"],
              ["basic", "project", "scaffold", "visual_test", "document", "design_mcp"],

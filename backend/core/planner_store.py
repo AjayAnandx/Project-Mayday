@@ -21,6 +21,7 @@ from pathlib import Path
 
 from backend.core import recurrence as rec
 from backend.core.search_index import NgramIndex
+from backend.db.database import Database
 
 KINDS = ("task", "event", "reminder", "waiting")
 STATUSES = ("open", "done", "cancelled")
@@ -90,6 +91,14 @@ def _anchor_field(item: dict) -> str:
     return "start_at" if item["kind"] == "event" else "due_at"
 
 
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY, doc TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS people(id TEXT PRIMARY KEY, doc TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS fired(key TEXT PRIMARY KEY, fired_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+"""
+
+
 # ── store ───────────────────────────────────────────────────────────────────
 
 class PlannerStore:
@@ -112,42 +121,63 @@ class PlannerStore:
         self._people: dict[str, dict] = {}
         self._fired: dict[str, str] = {}
         self._idx = NgramIndex(3)
-        fresh = not self._items_path.exists()
+        self._written: dict[str, dict] = {"items": {}, "people": {}, "fired": {}}
+        self._db = Database(self._dir / "planner.db")
+        self._db.conn.executescript(_SCHEMA)
+        fresh = not self._items_path.exists() and not self._db.conn.execute("SELECT 1 FROM meta WHERE key='planner_imported'").fetchone()
         self._load()
         if fresh and migrate:
             self.migrate_legacy()
 
-    # persistence ------------------------------------------------------------
+    # persistence (planner.db beside the JSON files; items.json/people.json are imported once and kept as backup)
     def _load(self):
-        if self._items_path.exists():
-            try:
-                data = json.loads(self._items_path.read_text(encoding="utf-8"))
-                self._items = {i["id"]: i for i in data.get("items", [])}
-                self._fired = data.get("fired", {})
-            except (json.JSONDecodeError, OSError):
-                pass
-        if self._people_path.exists():
-            try:
-                data = json.loads(self._people_path.read_text(encoding="utf-8"))
-                self._people = {p["id"]: p for p in data.get("people", [])}
-            except (json.JSONDecodeError, OSError):
-                pass
+        c = self._db.conn
+        if c.execute("SELECT 1 FROM meta WHERE key='planner_imported'").fetchone():
+            self._items = {r["id"]: json.loads(r["doc"]) for r in c.execute("SELECT id, doc FROM items")}
+            self._people = {r["id"]: json.loads(r["doc"]) for r in c.execute("SELECT id, doc FROM people")}
+            self._fired = {r["key"]: r["fired_at"] for r in c.execute("SELECT key, fired_at FROM fired")}
+        else:
+            ok = True
+            for path, apply in ((self._items_path, self._apply_items), (self._people_path, self._apply_people)):
+                if path.exists():
+                    try:
+                        apply(json.loads(path.read_text(encoding="utf-8")))
+                    except (json.JSONDecodeError, OSError):
+                        ok = False  # unreadable: don't mark imported, retry next start
+            if ok:
+                self._save()
+                self._save_people()
+                c.execute("INSERT OR REPLACE INTO meta VALUES ('planner_imported', ?)", (now_local().isoformat(),))
+        self._written["items"] = {i: json.dumps(v, ensure_ascii=False) for i, v in self._items.items()}
+        self._written["people"] = {i: json.dumps(v, ensure_ascii=False) for i, v in self._people.items()}
+        self._written["fired"] = dict(self._fired)
         for it in self._items.values():
             self._index(it)
 
-    @staticmethod
-    def _atomic_write(path: Path, payload: dict):
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, path)
+    def _apply_items(self, data: dict):
+        self._items = {i["id"]: i for i in data.get("items", [])}
+        self._fired = data.get("fired", {})
+
+    def _apply_people(self, data: dict):
+        self._people = {p["id"]: p for p in data.get("people", [])}
+
+    def _sync(self, table: str, current: dict) -> None:
+        """Write only rows that changed since the last sync, in one transaction."""
+        was = self._written[table]
+        with self._db.transaction() as c:
+            for k, v in current.items():
+                if was.get(k) != v:
+                    c.execute(f"INSERT OR REPLACE INTO {table} VALUES (?,?)", (k, v))
+            for k in was.keys() - current.keys():
+                c.execute(f"DELETE FROM {table} WHERE {'key' if table == 'fired' else 'id'}=?", (k,))
+        self._written[table] = dict(current)
 
     def _save(self):
-        self._atomic_write(self._items_path, {
-            "version": 1, "items": list(self._items.values()), "fired": self._fired,
-        })
+        self._sync("items", {i: json.dumps(v, ensure_ascii=False) for i, v in self._items.items()})
+        self._sync("fired", self._fired)
 
     def _save_people(self):
-        self._atomic_write(self._people_path, {"version": 1, "people": list(self._people.values())})
+        self._sync("people", {i: json.dumps(v, ensure_ascii=False) for i, v in self._people.items()})
 
     def _index(self, item: dict):
         self._idx.update(item["id"], f"{item['title']} {item.get('notes', '')} {' '.join(item.get('tags', []))}")

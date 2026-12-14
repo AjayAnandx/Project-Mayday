@@ -1,10 +1,11 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'motion/react'
 import { AlarmClock, Check, X } from 'lucide-react'
 import { subscribeToasts, type Toast } from '../../hooks/useNotifications'
 import { api } from '../../services/api'
 import { notifyPlannerChanged } from '../../lib/planner'
 import { sendSignal } from '../../services/brainSignals'
+import { WhyPanel } from '../brain/WhyPanel'
 
 type Outcome = 'accepted' | 'later' | 'less' | 'dismissed'
 
@@ -101,13 +102,33 @@ function SuggestionActions({ t, onDone }: { t: Toast; onDone: () => void }) {
           </button>
         )}
       </div>
-      {showWhy && t.why && <p className="mt-1.5 text-[11px] text-overlay1 italic">{t.why}</p>}
+      {showWhy && <WhyPanel id={id} fallback={t.why} />}
     </div>
   )
 }
 
 export function ToastContainer() {
   const [toasts, setToasts] = useState<Toast[]>([])
+  const reportedSeen = useRef<Set<string>>(new Set())
+
+  // Receipt: a suggestion only counts as "shown to the user" once a VISIBLE tab has it on screen.
+  // Without it the backend can't tell "ignored" from "nobody was looking" and teaches the wrong lesson.
+  useEffect(() => {
+    const report = () => {
+      if (document.visibilityState !== 'visible') return
+      for (const t of toasts) {
+        const id = t.suggestion_id
+        if (!id || reportedSeen.current.has(id)) continue
+        reportedSeen.current.add(id)
+        fetch(`/api/brain/suggestions/${id}/seen`, { method: 'POST' })
+          .then(r => { if (!r.ok) reportedSeen.current.delete(id) })
+          .catch(() => reportedSeen.current.delete(id)) // retry on the next toast change / tab focus
+      }
+    }
+    report()
+    document.addEventListener('visibilitychange', report)
+    return () => document.removeEventListener('visibilitychange', report)
+  }, [toasts])
 
   useEffect(() => {
     const unsub = subscribeToasts((t) => {
@@ -165,6 +186,9 @@ export function ToastContainer() {
               <div className="flex-1 min-w-0">
                 <p className="text-green text-sm font-semibold">{t.title}</p>
                 <p className="text-text text-sm mt-0.5">{t.body}</p>
+                {(t.compartment === 'health' || t.compartment === 'finance') && (
+                  <p className="mt-1 text-[10px] text-overlay1">private · {t.compartment} · shown only here</p>
+                )}
               </div>
               <button onClick={() => close(t.id)} aria-label="Dismiss" className="p-0.5 text-overlay1 hover:text-text">
                 <X className="h-3.5 w-3.5" />

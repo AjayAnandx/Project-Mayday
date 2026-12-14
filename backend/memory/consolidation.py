@@ -17,7 +17,6 @@ import uuid
 from collections import deque
 from typing import Any
 
-from backend.assistant.llm_client import get_worker_client
 from backend.core.config import load_config
 from backend.memory.multigraph import get_multigraph, SUBGRAPHS
 
@@ -220,7 +219,10 @@ class ConsolidationWorker:
             node.setdefault("properties", {})["consolidated"] = True
             return True
         try:
-            client = worker_client or get_worker_client()
+            if worker_client is None:
+                from backend.brain.budget import worker
+                worker_client = worker("consolidation")
+            client = worker_client
             resp = client.chat([{"role": "user", "content": prompt}], stream=False, tools=[])
             content, _ = client.extract_response(resp)
             parsed = self._parse_response(content or "")

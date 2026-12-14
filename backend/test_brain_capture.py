@@ -203,3 +203,12 @@ def test_goal_is_not_a_commitment_and_flags_are_dropped():
          "confidence": 0.9, "quote": "I take long walks when stressed"}], text)
     assert ops[0]["kind"] == "fact" and ops[0]["predicate"] == "goal" and ops[0]["decision"] == "auto"
     assert ops[1]["decision"] == "drop"
+
+
+def test_category_in_kind_is_treated_as_a_fact():
+    from backend.brain import capture as cap
+    text = "I go to the gym at 6 every weekday morning"
+    ops = [{"kind": "habit", "subject": "user", "predicate": "goes_to_gym", "object": "6 every weekday morning",
+            "confidence": 1, "quote": text}]
+    [op] = cap.validate(ops, text)
+    assert op["decision"] != "drop" and op["kind"] == "fact" and op["category"] == "habit"

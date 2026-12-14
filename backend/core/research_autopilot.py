@@ -9,9 +9,7 @@ State lives in research_state.json beside research.json (small, rewritten atomic
 """
 from __future__ import annotations
 
-import json
 import logging
-import os
 import threading
 import time
 import uuid
@@ -32,11 +30,8 @@ def _state_path() -> Path:
 
 
 def _load() -> dict:
-    p = _state_path()
-    try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except Exception:
-        data = {}
+    from backend.db.kv import kv_doc
+    data = kv_doc(_state_path()).read({}) or {}  # research_state.db; old JSON imported once
     data.setdefault("groups", {})
     data.setdefault("last", None)
     data.setdefault("pending", [])
@@ -44,11 +39,8 @@ def _load() -> dict:
 
 
 def _save(data: dict) -> None:
-    p = _state_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, p)
+    from backend.db.kv import kv_doc
+    kv_doc(_state_path()).write(data)
 
 
 def latest() -> dict | None:
@@ -148,6 +140,12 @@ def on_run_finished(topic: str, final: dict) -> dict | None:
     while other runs of the same group are still going)."""
     from backend.core import research_report as rr
     from backend.core.research_store import get_research_store
+    try:   # A1b: the watch log
+        from backend.brain.watch import note
+        note("research", "research_done", f"research {final.get('status', 'done')}: {topic}",
+             reason="announced to you", ref=str(final.get("id") or topic))
+    except Exception:
+        pass
     store = get_research_store()
     gid = (final.get("brief") or {}).get("group_id", "")
     if not gid:

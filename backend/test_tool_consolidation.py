@@ -39,7 +39,8 @@ def test_tool_budget_phase1():
     defs = get_tool_definitions()
     # 131 music-merge + 9 gmail + 9 maps = 149; Planner V2: -12 todo/event/reminder + 11 plan_* = 148
     # Research flow: + research_start/status/claims/sources/export/add_pdf/cite/hypotheses = 156
-    assert len(defs) == 156, f"expected 156 defs, got {len(defs)}"
+    # File manager: + 12 fs_* tools = 168
+    assert len(defs) == 168, f"expected 168 defs, got {len(defs)}"
 
 
 def test_retired_music_names_gone_from_defs():

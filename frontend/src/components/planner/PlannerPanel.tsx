@@ -3,7 +3,7 @@ import {
   CalendarDays, CalendarRange, CheckCircle2, Hash, Hourglass, Inbox, ListTodo, Mail, Plus, Sun, Users,
 } from 'lucide-react'
 import { cn } from '../../lib/utils'
-import { anchorOf, fmtDay, hasTime, isOverdue, itemKey, todayStr } from '../../lib/planner'
+import { anchorOf, clashMap, fmtDay, hasTime, isOverdue, itemKey, todayStr } from '../../lib/planner'
 import { usePlanner, usePlannerActions } from '../../hooks/usePlanner'
 import { QuickAdd } from './QuickAdd'
 import { ItemRow } from './ItemRow'
@@ -67,8 +67,9 @@ export function PlannerPanel() {
   const snooze = (i: PlannerItem) => actions.snooze(i.id, { minutes: 60 })
   const del = (i: PlannerItem) => actions.remove(i.id)
 
+  const clashes = useMemo(() => clashMap(items), [items])
   const row = (i: PlannerItem, showDay = true) => (
-    <ItemRow key={itemKey(i)} item={i} people={people} selected={selected?.id === i.id} showDay={showDay}
+    <ItemRow key={itemKey(i)} item={i} people={people} selected={selected?.id === i.id} showDay={showDay} clash={clashes.get(itemKey(i))}
              onOpen={open} onComplete={toggle} onSnooze={snooze} onDelete={del} />
   )
 

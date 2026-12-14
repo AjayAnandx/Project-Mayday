@@ -39,6 +39,15 @@ openai:
   model: gpt-4o-mini
   api_key: ""  # Set via OPENAI_API_KEY env var or .env
 
+# Photos of paper (question papers, notes) -> text, via the OpenAI model above (backend/core/vision.py).
+# Only photos you attach in chat are sent, with a fixed "transcribe this" prompt and nothing else.
+vision:
+  enabled: true      # false = photo uploads are refused with a clear message (PDFs still work)
+  model: ""          # "" = use openai.model; any vision-capable chat model works
+  max_images: 8      # photos per upload (one page each)
+  max_mb: 10         # per photo
+  max_side: 2000     # photos are downscaled to this many pixels on the longest side before sending
+
 # OpenAI Realtime API — interactive voice agent (low-latency speech-to-speech).
 # Stage 1 (Hybrid): browser ↔ FastAPI WS relay (/api/realtime/voice) ↔ OpenAI.
 #   The long-lived OPENAI_API_KEY never leaves the server; the browser only
@@ -129,6 +138,9 @@ brain:
     desktop: true           # app category + switches + idle/lock (no titles)
     ui: true                # response latency, dismissals, edits, tab visibility
     location: false         # phone/browser location -> place label (opt-in)
+    browser: false          # A1: page KIND from the browser extension (extensions/mayday-browser); URL/title stay in memory 2 h
+    clipboard: false        # A1: what KIND of thing was copied (never passwords/codes/cards); value kept in memory 30 min
+    browser_blocklist: []   # pages containing any of these are never read, e.g. [mybank.com]
     retention_days: 14
     backend_url: http://127.0.0.1:8771
     categories: {}          # extra exe -> category, e.g. {code: [rider64.exe]}
@@ -162,6 +174,10 @@ brain:
     preauthorized: [planner_move_own_block]
     earned_autonomy_after: 5
     min_sample: 0.2          # Thompson-sampled acceptance below this -> morning digest
+    nightly_eval: true         # nightly replay of the labelled cases + your history through today's policy (own process, no model calls)
+    ui_presence_s: 90          # a toast is only sent while a Mayday window polled within this many seconds (else it waits); 0 = no gate
+    worker_calls_per_day: 250  # background worker-model calls/day (capture, lessons, intents, prep, curiosity,
+                               # routines, follow-ups); the nightly reflection is counted but never blocked. 0 = unlimited
   # Brain V3 P12: 72-hour look-ahead (conflicts, overload, unscheduled important tasks,
   # missing prep before exams/interviews/pitches, overdue waiting-on) and prep packs
   # (one worker call per event/exam/deadline, every line cited, max_per_day).
@@ -209,6 +225,28 @@ brain:
     enabled: true
     max_per_day: 2
     lookback_days: 14
+  watch:                    # A1b: understand incoming mail (invites, proposed times, requests) and log one decision each
+    enabled: true           # kill switch for every watcher
+    email: true             # both Gmail accounts; rules only, no model call, the message body is not stored
+    others: true            # log Telegram messages, research runs, dev-server trouble, commute nudges, Planner alerts
+    reply_drafts:           # a DRAFTED reply to a mail that proposes a time (templates, never sent; docs/a1b-reply-drafts-design.md)
+      enabled: true         # opt in (turned on 2026-12-03)
+      max_per_day: 5
+      hours: "09:00-18:00"   # when alternative times may be offered
+      alternatives: 2
+      horizon_days: 3       # working days ahead
+      signoff: ""
+  compartments:             # A6 privacy: work/personal/health/finance/family (docs/a6-compartments-design.md)
+    enabled: false          # phase 1 = rules only; nothing enforces them yet. Keywords you add EXTEND the built-in lists
+    default: personal       # what an item with no match becomes
+    # rules: {health: {keywords: [...]}, work: {planner_lists: [Work]}}   may_feed / channels / cloud: see the design doc
+  followups:                # "my exam starts today" -> next visit: "how did it go?" (brain/followups.py)
+    enabled: true           # kill switch: false = no threads, no openers, no reply reading
+    max_questions: 5        # one thread never asks more than this many questions
+    min_hours_between: 6    # gap between two openers
+    quiet_hours: "22:00-07:00"   # never open a check-in in this window ("" = no quiet hours)
+    reply_window_hours: 18  # an unanswered opener counts as ignored after this; re-asked once, then dropped
+    cloud_worker: true      # false = heuristics only, no model call reads the user's replies
   timing:
     focus_minutes: 20       # one work category for this long = deep focus
     focus_share: 0.75
@@ -483,3 +521,13 @@ phf:
   top_traits: 8                # how many habitus dimensions to surface in context
 
 
+
+# File manager (fs_* tools). All keys optional; defaults shown. Destructive ops always ask first.
+file_manager:
+  allowed_roots: []           # empty = your user profile folder. Add e.g. "D:\\" to include other drives
+  deny_roots: []              # extra folders that are never touched
+  max_send_mb: 50             # Telegram document limit
+  max_download_mb: 500        # fs_send refuses anything bigger (checked before copying/zipping into uploads/)
+  zip_threshold_mb: 15        # bigger files are zipped before sending
+  confirm_ttl_s: 600          # how long an approval card stays valid
+  use_recycle_bin: true       # delete -> Recycle Bin (needs send2trash) else ~/.mayday_trash

@@ -49,6 +49,23 @@ export function fmtWhen(v?: string | null) {
   return hasTime(v) ? `${fmtDay(v)} ${fmtTime(v)}` : fmtDay(v)
 }
 
+/** For each open timed event / time-blocked task that overlaps another one (>= 5 min, like the backend's
+ *  conflict check), the title of the first thing it clashes with. Key = itemKey. */
+export function clashMap(items: PlannerItem[]): Map<string, string> {
+  const spans = items.filter(i => i.status === 'open').flatMap(i => {
+    const [s, e] = i.kind === 'event' ? [i.occurrence_at ?? i.start_at, i.end_at] : [i.scheduled_block?.start, i.scheduled_block?.end]
+    if (!s || !hasTime(s)) return []
+    const a = parseLocal(s).getTime()
+    return [{ key: itemKey(i), title: i.title, a, b: e && hasTime(e) ? parseLocal(e).getTime() : a + 3600_000 }]
+  })
+  const out = new Map<string, string>()
+  for (const x of spans) {
+    const y = spans.find(o => o.key !== x.key && Math.min(x.b, o.b) - Math.max(x.a, o.a) >= 5 * 60_000)
+    if (y) out.set(x.key, y.title)
+  }
+  return out
+}
+
 /** The time that places an item on the timeline. */
 export function anchorOf(i: PlannerItem): string | null {
   return i.occurrence_at

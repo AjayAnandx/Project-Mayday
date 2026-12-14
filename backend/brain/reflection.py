@@ -318,6 +318,20 @@ def latest_persona(store) -> list[dict]:
 
 
 # ------------------------------------------------------------------ orchestration
+def _nightly_policy_eval() -> dict:
+    """Proactive V4 A0: replay the labelled cases + your history through today's policy (own process,
+    read-only snapshot, no model calls). Off with brain.proactive.nightly_eval: false."""
+    try:
+        from backend.core.config import load_config
+        if not (((load_config().get("brain") or {}).get("proactive") or {}).get("nightly_eval", True)):
+            return {"skipped": "disabled"}
+        from backend.brain_eval.nightly import run_nightly
+        return run_nightly()
+    except Exception as e:
+        logger.warning("nightly policy eval failed: %s", e)
+        return {"ok": False, "error": str(e)[:200]}
+
+
 def nightly(now: datetime, llm=None) -> dict:
     kg = _kg()
     if kg._store is None:
@@ -330,12 +344,17 @@ def nightly(now: datetime, llm=None) -> dict:
         out["signals"] = get_bus().prune()
     except Exception as e:
         logger.warning("signal prune failed: %s", e)
+    try:  # mail contacts -> known people (new people or emails since yesterday)
+        from backend.brain.watch import contacts
+        out["mail_links"] = contacts.link()
+    except Exception as e:
+        logger.warning("mail contact link failed: %s", e)
     # Episodes for the last 3 days (oldest first): backfills a night whose call failed.
     out["episodes"] = []
     try:
         if llm is None:
-            from backend.assistant.llm_client import get_worker_client
-            llm = get_worker_client()
+            from backend.brain.budget import worker
+            llm = worker("reflection")
         for back in (3, 2, 1):
             day = (now.date() - timedelta(days=back)).isoformat()
             if write_episode(kg, llm, day):
@@ -350,11 +369,13 @@ def nightly(now: datetime, llm=None) -> dict:
     except Exception as e:
         logger.warning("brain roll-up failed: %s", e)
         out["rollup_error"] = str(e)[:200]
-    # Brain V3 P14: preference drift, routine induction, curiosity (each independent)
+    out["policy_eval"] = _nightly_policy_eval()
+    # Brain V3 P14: preference drift, routine induction, curiosity (each independent).
+    # No llm passed: they take their own budgeted worker, since "reflection" is never blocked.
     for name, fn in (("drift", lambda: __import__("backend.brain.drift", fromlist=["run"]).run()),
-                     ("routines", lambda: __import__("backend.brain.routines", fromlist=["run"]).run(now, llm)),
+                     ("routines", lambda: __import__("backend.brain.routines", fromlist=["run"]).run(now)),
                      ("curiosity", lambda: __import__("backend.brain.curiosity", fromlist=["run_nightly"])
-                      .run_nightly(now, llm))):
+                      .run_nightly(now))):
         try:
             out[name] = fn()
         except Exception as e:
@@ -383,8 +404,8 @@ def weekly(now: datetime, llm=None) -> dict:
     if kg._store is None:
         return {"skipped": "needs sqlite"}
     if llm is None:
-        from backend.assistant.llm_client import get_worker_client
-        llm = get_worker_client()
+        from backend.brain.budget import worker
+        llm = worker("reflection")
     p = build_persona(kg, llm)
     return {"persona_lines": len(p["lines"]) if p else 0}
 

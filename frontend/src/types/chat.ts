@@ -6,7 +6,7 @@ export interface UiPayload {
 }
 
 export interface WsMessage {
-  type: 'message' | 'new_conversation' | 'load_conversation' | 'confirm_skill' | 'dismiss_skill' | 'music_command' | 'confirm_phase'
+  type: 'message' | 'new_conversation' | 'load_conversation' | 'confirm_skill' | 'dismiss_skill' | 'music_command' | 'confirm_phase' | 'followup_opener'
   phase?: string
   content?: string
   conversation_id?: string

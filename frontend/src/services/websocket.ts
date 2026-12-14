@@ -60,6 +60,12 @@ export class ChatWebSocket {
     }
   }
 
+  /** Ask the server whether a follow-up check-in ("how was your exam?") is due. It answers with an
+   *  ordinary assistant message, or nothing. Safe to call often: the server rate-limits itself. */
+  sendFollowupOpener() {
+    this.send({ type: 'followup_opener' })
+  }
+
   sendConfirmPhase(phase: string) {
     this.send({ type: 'confirm_phase', phase })
   }

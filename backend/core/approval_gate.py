@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Optional
 
 from backend.core.config import load_config
+from backend.db.kv import kv_doc
 
 _GATE_RE = re.compile(r"get my approval|pause (on|at) phase|wait for approval", re.I)
 
@@ -39,18 +40,10 @@ def should_gate(user_text: str, phase: str) -> bool:
     return bool(_GATE_RE.search(user_text))
 
 def _load() -> dict:
-    pp = _path()
-    if pp.exists():
-        try:
-            return json.loads(pp.read_text(encoding="utf-8"))
-        except Exception:
-            return {}
-    return {}
+    return kv_doc(_path()).read({})
 
 def _save(data: dict):
-    pp = _path()
-    pp.parent.mkdir(parents=True, exist_ok=True)
-    pp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    kv_doc(_path()).write(data)
 
 def set_gate(conversation_id: str, phase: str, gated: bool = True):
     with _lock:

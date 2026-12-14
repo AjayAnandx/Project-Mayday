@@ -16,6 +16,8 @@ import time
 from email.message import EmailMessage
 from pathlib import Path
 
+from backend.core import secret_file
+
 logger = logging.getLogger(__name__)
 
 SCOPES = [
@@ -57,15 +59,32 @@ def _resolve(path_value: str | None, default: Path) -> Path:
     return default
 
 
-def get_credentials_path() -> Path:
-    return _resolve((_gmail_cfg().get("credentials_path") or "").strip() or None, DEFAULT_CREDENTIALS_PATH)
+def get_credentials_path(client: str = "external") -> Path:
+    """OAuth client file. "external" = the original app (config credentials_path); any other name is a
+    separate Google Cloud project, e.g. a Personal-type app per consumer account or an Internal app per
+    Workspace domain: backend/credentials/gmail_credentials_<name>.json (FRD 13.2)."""
+    if not client or client == "external":
+        return _resolve((_gmail_cfg().get("credentials_path") or "").strip() or None, DEFAULT_CREDENTIALS_PATH)
+    if not client.replace("_", "").replace("-", "").replace(".", "").isalnum() or ".." in client:
+        raise ValueError(f"bad OAuth client name {client!r}")
+    return DEFAULT_CREDENTIALS_PATH.parent / f"gmail_credentials_{client}.json"
 
 
 def get_token_path(account: str = "agent") -> Path:
     cfg = _gmail_cfg()
     if account == "user":
         return _resolve((cfg.get("token_path_user") or "").strip() or None, DEFAULT_TOKEN_USER)
-    return _resolve((cfg.get("token_path_agent") or "").strip() or None, DEFAULT_TOKEN_AGENT)
+    if account == "agent":
+        return _resolve((cfg.get("token_path_agent") or "").strip() or None, DEFAULT_TOKEN_AGENT)
+    if not account.replace("_", "").isalnum():          # ids come from the registry; never a path
+        raise ValueError(f"bad mailbox id {account!r}")
+    return DEFAULT_TOKEN_AGENT.parent / f"{account}_token.json"
+
+
+def save_token(path: Path, data: dict) -> None:
+    """Token files are DPAPI-encrypted when gmail.encrypt_tokens is on (FRD 13.2). Off by default until
+    the backend service runs as the same Windows user as dev; plain and encrypted files both read."""
+    secret_file.write_json(path, data, encrypt=bool(_gmail_cfg().get("encrypt_tokens", False)))
 
 
 def is_authenticated(account: str = "agent") -> bool:
@@ -78,8 +97,8 @@ def ensure_token(account: str = "agent") -> Path:
     if not p.exists():
         raise NeedsOAuth(f"No Gmail token for account={account!r} — connect via /api/auth/gmail/start")
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as e:
+        data = secret_file.read_json(p)
+    except (json.JSONDecodeError, OSError, ValueError) as e:
         raise NeedsOAuth(f"Gmail token unreadable for account={account!r}: {e}")
     if not data.get("refresh_token") and not data.get("access_token"):
         raise NeedsOAuth(f"Gmail token has no credentials for account={account!r} — reconnect")
@@ -94,19 +113,51 @@ READONLY_SCOPES = [
 
 
 def _service_scopes(account: str) -> list[str]:
-    """Scopes for loading credentials. Personal slot stays readonly so token
-    refresh never requests (or fails on) gmail.modify. Mirrors api/gmail._scopes_for."""
-    return READONLY_SCOPES if account == "user" else SCOPES
+    """Scopes for loading credentials, from the mailbox category: read-only mailboxes never
+    request (or fail on) gmail.modify. Mirrors api/gmail._scopes_for."""
+    from backend.core import mailboxes
+    return SCOPES if mailboxes.scope(account) == "gmail.modify" else READONLY_SCOPES
+
+
+# The only Gmail API methods that put mail on the wire (import/insert do not send).
+SEND_METHODS = frozenset({"gmail.users.messages.send", "gmail.users.drafts.send"})
+
+
+class SendBlocked(PermissionError):
+    """A send was attempted from a mailbox that may only read / draft."""
+
+
+def may_send(account: str) -> bool:
+    from backend.core import mailboxes
+    return mailboxes.may_send(account)
+
+
+def _guarded_request_builder(account: str):
+    """requestBuilder for build(): refuses send methods when the build happens, so .execute(),
+    batch.add() and any later code path are all covered. gmail.modify allows sending, so the
+    OAuth scope cannot enforce draft-only — this is the enforcement (FRD 13.3)."""
+    from googleapiclient.http import HttpRequest
+
+    allow = may_send(account)
+
+    class _Guarded(HttpRequest):
+        def __init__(self, *a, **k):
+            if not allow and k.get("methodId") in SEND_METHODS:
+                raise SendBlocked(f"{k['methodId']} refused: mailbox {account!r} may not send")
+            super().__init__(*a, **k)
+
+    return _Guarded
 
 
 def get_gmail_service(account: str = "agent"):
-    """Build an authorized Gmail v1 service (transparent refresh)."""
+    """Build an authorized Gmail v1 service (transparent refresh). The ONLY build("gmail") in the
+    backend (a test checks): every Gmail call goes through the send guard."""
     from google.oauth2.credentials import Credentials
     from google.auth.transport.requests import Request
     from googleapiclient.discovery import build
 
     token_path = ensure_token(account)
-    creds = Credentials.from_authorized_user_file(str(token_path), _service_scopes(account))
+    creds = Credentials.from_authorized_user_info(secret_file.read_json(token_path), _service_scopes(account))
     if creds.expired and creds.refresh_token:
         try:
             creds.refresh(Request())
@@ -118,14 +169,10 @@ def get_gmail_service(account: str = "agent"):
                 raise NeedsOAuth(
                     f"Gmail token expired or revoked for account={account!r} — reconnect")
             raise
-        token_path.write_text(creds.to_json(), encoding="utf-8")
-        try:
-            token_path.chmod(0o600)
-        except OSError:
-            pass
+        save_token(token_path, json.loads(creds.to_json()))
     elif not creds.valid:
         raise NeedsOAuth(f"Gmail credentials invalid for account={account!r} — reconnect")
-    return build("gmail", "v1", credentials=creds)
+    return build("gmail", "v1", credentials=creds, requestBuilder=_guarded_request_builder(account))
 
 
 def get_profile(account: str = "agent") -> dict:
@@ -157,6 +204,12 @@ def get_message(message_id: str, fmt: str = "full", account: str = "agent",
     return svc.users().messages().get(**kwargs).execute()
 
 
+def get_attachment(message_id: str, attachment_id: str, account: str = "agent") -> dict:
+    """One attachment's body ({"data": base64url, "size": n}); read-only, so it is allowed on the personal account."""
+    svc = get_gmail_service(account)
+    return svc.users().messages().attachments().get(userId="me", messageId=message_id, id=attachment_id).execute()
+
+
 def get_history(start_history_id: str, history_types: list | None = None,
                 account: str = "agent") -> dict:
     svc = get_gmail_service(account)
@@ -168,10 +221,11 @@ def get_history(start_history_id: str, history_types: list | None = None,
 
 
 def _refuse_user_writes(account: str, op: str) -> None:
-    if account == "user":
+    from backend.core import mailboxes
+    if mailboxes.scope(account) != "gmail.modify":
         raise PermissionError(
-            f"Refused: {op} on the personal mailbox (account='user'). "
-            "The personal slot is read-only by design — outbound mail uses the agent mailbox.")
+            f"Refused: {op} on a read-only mailbox (account={account!r}). "
+            "Personal and other mailboxes are read-only by design — outbound mail uses the agent mailbox.")
 
 
 def _prune_cache(now: float) -> None:
@@ -180,10 +234,40 @@ def _prune_cache(now: float) -> None:
         _sent_cache.pop(k, None)
 
 
+_MAX_ATTACH_BYTES = 18 * 1024 * 1024  # Gmail caps a message at ~25 MB after base64 (+33%)
+
+
+def _add_attachments(msg: EmailMessage, paths: list | None) -> None:
+    """Attach local files. Refuses protected paths, folders, missing files, and >18 MB total."""
+    if not paths:
+        return
+    if isinstance(paths, str):
+        import re
+        paths = [x.strip() for x in re.split(r"\n|\s\|\s", paths) if x.strip()]
+    import mimetypes
+    from pathlib import Path
+    from backend.core import file_policy
+    total = 0
+    for raw in paths:
+        p = Path(str(raw)).expanduser()
+        why = file_policy.is_protected(p)
+        if why:
+            raise ValueError(f"Refused to attach '{p.name}': protected ({why})")
+        if not p.is_file():
+            raise ValueError(f"Attachment not found or not a file: {p} (zip folders first with fs_zip)")
+        total += p.stat().st_size
+        if total > _MAX_ATTACH_BYTES:
+            raise ValueError("Attachments exceed ~18 MB. Zip them smaller or send a download link instead.")
+        ctype, enc = mimetypes.guess_type(p.name)
+        maintype, subtype = (ctype or "application/octet-stream").split("/", 1) if enc is None else ("application", "octet-stream")
+        msg.add_attachment(p.read_bytes(), maintype=maintype, subtype=subtype, filename=p.name)
+
+
 def send_message(to, subject: str, text: str, html: str | None = None,
                  cc: list | None = None, bcc: list | None = None,
                  thread_id: str | None = None, in_reply_to: str | None = None,
-                 account: str = "agent", idempotency_key: str | None = None) -> dict:
+                 account: str = "agent", idempotency_key: str | None = None,
+                 attachments: list | None = None) -> dict:
     """Send via users.messages.send. Same idempotency_key+payload returns cached id."""
     _refuse_user_writes(account, "send_message")
     now = time.time()
@@ -204,6 +288,7 @@ def send_message(to, subject: str, text: str, html: str | None = None,
     msg.set_content(text or "")
     if html:
         msg.add_alternative(html, subtype="html")
+    _add_attachments(msg, attachments)
 
     raw = base64.urlsafe_b64encode(msg.as_bytes()).decode()
     body: dict = {"raw": raw}
@@ -232,6 +317,35 @@ def modify_labels(message_id: str, add_labels: list | None = None,
     return svc.users().messages().modify(userId="me", id=message_id, body=body).execute()
 
 
+def batch_modify(message_ids: list, add_labels: list | None = None, remove_labels: list | None = None,
+                 account: str = "agent") -> None:
+    """Add/remove labels on up to 1,000 messages in one call (archive = remove INBOX, mark read = remove UNREAD).
+    Mayday never trashes or deletes mail (FR-M3): there is deliberately no such function here."""
+    _refuse_user_writes(account, "batch_modify")
+    ids = [i for i in message_ids if i][:1000]
+    if not ids:
+        return
+    body: dict = {"ids": ids}
+    if add_labels:
+        body["addLabelIds"] = add_labels
+    if remove_labels:
+        body["removeLabelIds"] = remove_labels
+    get_gmail_service(account).users().messages().batchModify(userId="me", body=body).execute()
+
+
+def ensure_label(name: str, account: str = "agent") -> str:
+    """The id of a user label, created (with its parents, "Mayday" before "Mayday/Waiting") when missing."""
+    _refuse_user_writes(account, "ensure_label")
+    svc = get_gmail_service(account)
+    have = {l["name"]: l["id"] for l in svc.users().labels().list(userId="me").execute().get("labels", [])}
+    parts = name.split("/")
+    for i in range(1, len(parts) + 1):
+        n = "/".join(parts[:i])
+        if n not in have:
+            have[n] = create_label(n, account=account)["id"]
+    return have[name]
+
+
 def get_thread(thread_id: str, fmt: str = "full", account: str = "agent") -> dict:
     svc = get_gmail_service(account)
     return svc.users().threads().get(userId="me", id=thread_id, format=fmt).execute()
@@ -247,7 +361,8 @@ def create_label(name: str, account: str = "agent") -> dict:
 
 def create_draft(to, subject: str, text: str, html: str | None = None,
                  cc: list | None = None, thread_id: str | None = None,
-                 account: str = "agent") -> dict:
+                 account: str = "agent", attachments: list | None = None,
+                 in_reply_to: str | None = None, references: str | None = None) -> dict:
     """Create a Gmail draft (approval gate: user reviews before send)."""
     _refuse_user_writes(account, "create_draft")
     msg = EmailMessage()
@@ -255,9 +370,13 @@ def create_draft(to, subject: str, text: str, html: str | None = None,
     msg["Subject"] = subject
     if cc:
         msg["Cc"] = ", ".join(cc)
+    if in_reply_to:
+        msg["In-Reply-To"] = in_reply_to
+        msg["References"] = f"{references} {in_reply_to}".strip() if references else in_reply_to
     msg.set_content(text or "")
     if html:
         msg.add_alternative(html, subtype="html")
+    _add_attachments(msg, attachments)
     raw = base64.urlsafe_b64encode(msg.as_bytes()).decode()
     draft_body: dict = {"message": {"raw": raw}}
     if thread_id:

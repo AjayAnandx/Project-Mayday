@@ -2,7 +2,7 @@
 
 Two paths, both cheap:
 - backfill (`link_person`): when a person is created (or gets a new alias), the existing
-  trigram conversation index (DataStore._conv_text_idx) gives candidates in ~O(1); each
+  FTS search (DataStore.search_conversations) gives candidates; each
   candidate is then verified with a word-boundary regex over user/assistant messages only
   (tool output is full of search results and would create false links).
 - forward (`link_conversation`): after each chat turn, ONE compiled regex of all known
@@ -118,10 +118,9 @@ def link_person(node_id: str, *, dry_run: bool = False) -> list[str]:
     if not terms:
         return []
     store = get_store()
-    store._ensure_conv_text_index()
     candidates: set[str] = set()
     for term, _ in terms:
-        candidates |= {cid for cid, _ in store._conv_text_idx.search(term, top_k=100_000)}
+        candidates |= {c["id"] for c in store.search_conversations(term, 100_000)}
     regexes = [_term_regex(t, cs) for t, cs in terms]
     linked = []
     for cid in sorted(candidates):
@@ -241,6 +240,15 @@ def link_conversation(conv: dict, last_n: int = 2) -> int:
 # ------------------------------------------------------------------ wiring
 def _on_person_created(node_id: str) -> None:
     link_person_async(node_id)
+    threading.Thread(target=_link_mail_contacts, daemon=True, name="mail-contact-link").start()
+
+
+def _link_mail_contacts() -> None:
+    try:  # a new person may own an existing mail contact (exact email links, a full name asks)
+        from backend.brain.watch import contacts
+        contacts.link()
+    except Exception as e:
+        log.debug("mail contact link: %s", e)
 
 
 def register() -> None:

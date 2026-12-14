@@ -156,11 +156,9 @@ def test_field_notes_are_injected(_isolated):
 
 def test_research_add_pdf_registers_full_text_source(_isolated, tmp_path):
     from backend.functions import research_flow_functions as fns
-    meta = tmp_path / "doc1.json"
-    meta.write_text(json.dumps({"pages": [{"num": 1, "text": SRC_TEXT * 5}]}), encoding="utf-8")
     fake = mock.Mock()
     fake.list_all.return_value = [{"id": "doc1", "filename": "optimiser-paper.pdf"}]
-    fake._meta_path.return_value = meta
+    fake.read_meta.return_value = {"pages": [{"num": 1, "text": SRC_TEXT * 5}]}
     fake._pdf_path.return_value = tmp_path / "doc1.pdf"
     fake.search.return_value = []
     with mock.patch("backend.core.pdf_store.get_pdf_store", return_value=fake):

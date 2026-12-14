@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { Mail, Phone, Trash2, UserPlus } from 'lucide-react'
+import { Mail, Phone, Trash2, Unlink, UserPlus } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { api } from '../../services/api'
 import { usePlannerActions, usePlannerVersion } from '../../hooks/usePlanner'
 import { ItemRow } from './ItemRow'
 import type { Person, PersonDetail, PlannerItem } from '../../types/planner'
+import type { MailClient } from '../../types/gmail'
 
 const field = 'w-full rounded-xl bg-white/[0.04] border border-white/[0.08] px-3 py-2 text-sm text-text placeholder:text-overlay0 focus:outline-none focus:border-green/50'
 
@@ -16,6 +17,7 @@ export function PeopleView({ people, onOpen }: { people: Person[]; onOpen: (i: P
   const [detail, setDetail] = useState<PersonDetail | null>(null)
   const [form, setForm] = useState({ name: '', email: '', relation: '' })
   const [edit, setEdit] = useState<Partial<Person>>({})
+  const [mail, setMail] = useState<MailClient[]>([])
 
   useEffect(() => {
     if (!selected && people.length) setSelected(people[0].id)
@@ -28,6 +30,19 @@ export function PeopleView({ people, onOpen }: { people: Person[]; onOpen: (i: P
       .catch(() => { if (!cancelled) setDetail(null) })
     return () => { cancelled = true }
   }, [selected, version])
+
+  useEffect(() => {
+    if (!selected) { setMail([]); return }
+    let cancelled = false
+    api.mailboxes.clientsFor(selected).then(r => { if (!cancelled) setMail(r.clients) }).catch(() => { if (!cancelled) setMail([]) })
+    return () => { cancelled = true }
+  }, [selected, version])
+
+  const unlink = async (c: MailClient) => {
+    if (!window.confirm(`Stop linking ${c.name}'s mail to ${detail?.name}?`)) return
+    await api.mailboxes.unlinkClient(c.hash)
+    setMail(m => m.filter(x => x.hash !== c.hash))
+  }
 
   const add = async () => {
     if (!form.name.trim()) return
@@ -87,6 +102,19 @@ export function PeopleView({ people, onOpen }: { people: Person[]; onOpen: (i: P
               </div>
             </div>
           </div>
+
+          {mail.length > 0 && (
+            <section>
+              <h3 className="text-sm text-subtext1 mb-2">Mail</h3>
+              <div className="space-y-1.5">{mail.map(c => (
+                <div key={c.hash} className="flex items-center gap-2 rounded-xl bg-white/[0.03] px-3 py-2 text-xs text-subtext1">
+                  <span className="flex-1 min-w-0 truncate">{c.name}{c.company ? ` (${c.company})` : ''} · {c.n_in} in, {c.n_out} out · last {c.last_contact?.slice(0, 10)} · via {c.mailboxes.join(', ')}</span>
+                  <button onClick={() => unlink(c)} aria-label={`Unlink ${c.name}`} title="Not this person"
+                          className="p-1 rounded-lg text-overlay1 hover:text-red hover:bg-red/10"><Unlink className="h-3.5 w-3.5" /></button>
+                </div>
+              ))}</div>
+            </section>
+          )}
 
           {[
             { title: `They owe you (${detail.they_owe.length})`, list: detail.they_owe },

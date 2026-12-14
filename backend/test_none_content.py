@@ -29,17 +29,4 @@ def test_none_content_message_roundtrip(monkeypatch, tmp_path):
     msgs = store.get_recent_messages(cid, 5)
     assert msgs[-1]["content"] == ""
     assert msgs[-1]["tool_calls"][0]["function"]["name"] == "list_todos"
-    # Re-index path (startup rebuild) must also survive.
-    full = store.get_conversation(cid)
-    store._index_conversation(full)
-
-
-def test_indexer_tolerates_legacy_none_on_disk(monkeypatch, tmp_path):
-    store = _store(monkeypatch, tmp_path)
-    conv = store.create_conversation("t")
-    cid = conv["id"]
-    store.add_message(cid, "user", "hello")
-    full = store.get_conversation(cid)
-    full["messages"].append({"role": "assistant", "content": None,
-                             "timestamp": "2026-01-01"})
-    store._index_conversation(full)  # must not raise
+    assert store.get_conversation(cid)["messages"][-1]["content"] == ""

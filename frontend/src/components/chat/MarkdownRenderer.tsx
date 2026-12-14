@@ -63,6 +63,15 @@ const components: Components = {
       </a>
     )
   },
+  img({ src, alt }) {
+    // FRD 13.6.4: a remote image in a reply could leak data through its URL (mail-borne injection),
+    // so only same-origin, data: and blob: images load; anything else becomes a link the user can click.
+    const url = typeof src === 'string' ? src : ''
+    if (/^(data:image\/|blob:|\/(?!\/))/i.test(url)) return <img src={url} alt={alt ?? ''} className="max-w-full rounded-xl my-2" />
+    return /^https?:\/\//i.test(url)
+      ? <a href={url} target="_blank" rel="noopener noreferrer" className="text-green underline">[image: {alt || url.replace(/^https?:\/\//i, '').split('/')[0]}]</a>
+      : <span>[image]</span>
+  },
   blockquote({ children }) {
     return (
       <blockquote className="border-l-2 border-green/50 pl-3 my-3 text-subtext0">

@@ -1,9 +1,10 @@
 import os
-import json
 import hashlib
 import base64
 from pathlib import Path
 from datetime import datetime, timezone
+
+from backend.db.kv import kv_doc
 
 
 _BASELINE_DIR = Path(__file__).resolve().parent.parent.parent / "baselines"
@@ -12,17 +13,15 @@ _BASELINE_INDEX = _BASELINE_DIR / "index.json"
 
 def _ensure_dir():
     os.makedirs(_BASELINE_DIR, exist_ok=True)
-    if not _BASELINE_INDEX.exists():
-        _BASELINE_INDEX.write_text(json.dumps({"baselines": []}), encoding="utf-8")
 
 
 def _load_index() -> dict:
     _ensure_dir()
-    return json.loads(_BASELINE_INDEX.read_text(encoding="utf-8"))
+    return kv_doc(_BASELINE_INDEX).read({"baselines": []})  # baselines/index.db; old JSON imported once
 
 
 def _save_index(index: dict):
-    _BASELINE_INDEX.write_text(json.dumps(index, indent=2, ensure_ascii=False), encoding="utf-8")
+    kv_doc(_BASELINE_INDEX).write(index)
 
 
 def _image_hash(image_data: bytes) -> str:

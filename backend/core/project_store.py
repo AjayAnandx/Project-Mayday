@@ -8,6 +8,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 from backend.core.config import load_config
+from backend.db.database import Database
 from backend.core.operation_log import get_operation_log
 from backend.memory.knowledge_graph import get_graph
 
@@ -56,6 +57,12 @@ def _default_summarize(result: str, max_len: int = 200) -> str:
     return (first_line[:max_len] if first_line else result.strip()[:max_len]) + "…"
 
 
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, pos INTEGER, name TEXT, doc TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+"""
+
+
 class ProjectStore:
     def __init__(self):
         cfg = load_config()
@@ -86,6 +93,10 @@ class ProjectStore:
         self._batch_enabled = bool(cfg.get("projects", {}).get("batch_saves", False) or cfg.get("data", {}).get("batch_saves", False))
         self._save_timer: threading.Timer | None = None
         self._save_timer_lock = threading.Lock()
+        self._db = Database(self._path.with_name("projects.db"))
+        self._db.conn.executescript(_SCHEMA)
+        self._saved: dict[str, str] = {}   # project id -> serialized doc as last written
+        self._lock_save = threading.RLock()
         self._load()
         self._init_projects_dir()
         self._register_default_hooks()
@@ -114,7 +125,7 @@ class ProjectStore:
         if name:
             self._name_index[name.lower()] = idx
 
-    def _load(self):
+    def _load_json(self):
         if self._path.exists():
             try:
                 data = json.loads(self._path.read_text(encoding="utf-8"))
@@ -152,6 +163,26 @@ class ProjectStore:
                     self._rebuild_indexes()
                 else:
                     self._projects = []
+                    self._import_failed = True  # keep projects.json importable on the next start
+
+    def _load(self):
+        c = self._db.conn
+        if c.execute("SELECT 1 FROM meta WHERE key='projects_imported'").fetchone():
+            self._projects = [json.loads(r["doc"]) for r in c.execute("SELECT doc FROM projects ORDER BY pos")]
+            self._saved = {p["id"]: self._ser(i, p) for i, p in enumerate(self._projects)}
+            self._rebuild_indexes()
+            return
+        self._import_failed = False
+        self._load_json()
+        if self._import_failed:
+            return
+        # One-time import: projects.json stays on disk untouched as a backup.
+        self._save(force=True)
+        c.execute("INSERT OR REPLACE INTO meta VALUES ('projects_imported', datetime('now'))")
+
+    @staticmethod
+    def _ser(pos: int, p: dict) -> str:
+        return f"{pos}|" + json.dumps(p, ensure_ascii=False)
 
     def _save(self, force: bool = False):
         # Rec 3: debounced batch save — coalesce rapid _save() bursts within 50 ms
@@ -170,22 +201,17 @@ class ProjectStore:
                 except Exception:
                     pass
                 self._save_timer = None
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        # atomic write via temp file + rename to avoid torn reads
-        tmp = self._path.with_suffix(".tmp")
-        tmp.write_text(
-            json.dumps({"projects": self._projects}, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
-        try:
-            tmp.replace(self._path)
-        except Exception:
-            # fallback if replace fails (Windows lock)
-            self._path.write_text(tmp.read_text(encoding="utf-8"), encoding="utf-8")
-            try:
-                tmp.unlink()
-            except Exception:
-                pass
+        # Only projects whose content changed are written (one row each), in one transaction.
+        with self._lock_save:
+            sers = {p["id"]: self._ser(i, p) for i, p in enumerate(list(self._projects))}
+            with self._db.transaction() as c:
+                for i, p in enumerate(list(self._projects)):
+                    if self._saved.get(p["id"]) != sers[p["id"]]:
+                        c.execute("INSERT OR REPLACE INTO projects(id, pos, name, doc) VALUES (?,?,?,?)",
+                                  (p["id"], i, p.get("name", ""), sers[p["id"]].split("|", 1)[1]))
+                for gone in set(self._saved) - set(sers):
+                    c.execute("DELETE FROM projects WHERE id=?", (gone,))
+            self._saved = sers
 
     # ------------------------------------------------------------------
     # Append-only event log (A1)

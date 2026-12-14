@@ -103,8 +103,8 @@ class LessonQueue:
                 logger.info("lesson cap reached for today; dropping a queued mistake")
                 continue
             if llm is None:
-                from backend.assistant.llm_client import get_worker_client
-                llm = get_worker_client()
+                from backend.brain.budget import worker
+                llm = worker("lessons")
             try:
                 les = write_lesson(llm, item)
             except Exception as e:

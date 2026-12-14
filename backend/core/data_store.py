@@ -28,111 +28,28 @@ class DataStore:
         self._lock = threading.RLock()
         self._todos: list[dict] = []
         self._events: list[dict] = []
-        self._conv_idx: dict[str, dict] = {}
         self._todo_idx = NgramIndex(3)
         self._event_idx = NgramIndex(3)
-        self._conv_text_idx = NgramIndex(3)
-        self._conv_text_idx_built = False
         self._trie = SearchTrie()
         self._load()
         self._init_conv_dir()
         self._rebuild_search_indexes()
 
     def _load(self):
-        if self._path.exists():
-            try:
-                data = json.loads(self._path.read_text(encoding="utf-8"))
-                self._todos = data.get("todos", [])
-                self._events = data.get("events", [])
-            except (json.JSONDecodeError, OSError):
-                pass
+        from backend.db.kv import kv_doc
+        self._kv = kv_doc(self._path)  # data.db; old data.json imported once
+        data = self._kv.read({}) or {}
+        self._todos = data.get("todos", [])
+        self._events = data.get("events", [])
 
     def _save(self):
-        data = {
-            "todos": self._todos,
-            "events": self._events,
-        }
-        self._path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-
-    def _init_conv_dir(self):
-        if not self._conv_dir.exists():
-            self._conv_dir.mkdir(parents=True, exist_ok=True)
-            self._migrate_conversations()
-
-    def _migrate_conversations(self):
-        if self._path.exists():
-            try:
-                data = json.loads(self._path.read_text(encoding="utf-8"))
-                convs = data.get("conversations", [])
-                if not convs:
-                    return
-                index = self._load_index()
-                for conv in convs:
-                    conv_date = conv.get("created_at", "")[:10] or _today_str()
-                    day = self._load_day(conv_date)
-                    for existing in day["conversations"]:
-                        if existing["id"] == conv["id"]:
-                            break
-                    else:
-                        day["conversations"].append(conv)
-                        self._save_day(conv_date, day)
-                    index.append({
-                        "id": conv["id"],
-                        "date": conv_date,
-                        "title": conv.get("title", "Conversation"),
-                        "message_count": len(conv.get("messages", [])),
-                    })
-                self._save_index(index)
-                data["conversations"] = []
-                self._path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-            except (json.JSONDecodeError, OSError):
-                pass
-
-    def _daily_path(self, date_str: str) -> Path:
-        return self._conv_dir / f"{date_str}.json"
-
-    def _load_day(self, date_str: str) -> dict:
-        p = self._daily_path(date_str)
-        if p.exists():
-            try:
-                return json.loads(p.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, OSError):
-                pass
-        return {"date": date_str, "conversations": []}
-
-    def _save_day(self, date_str: str, data: dict):
-        self._daily_path(date_str).write_text(
-            json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
-
-    def _index_path(self) -> Path:
-        return self._conv_dir / "index.json"
-
-    def _load_index(self) -> list[dict]:
-        p = self._index_path()
-        if p.exists():
-            try:
-                entries: list[dict] = json.loads(p.read_text(encoding="utf-8"))
-                self._conv_idx = {e["id"]: e for e in entries}
-                return entries
-            except (json.JSONDecodeError, OSError):
-                pass
-        self._conv_idx = {}
-        return []
-
-    def _save_index(self, index: list[dict]):
-        self._conv_idx = {e["id"]: e for e in index}
-        self._index_path().write_text(
-            json.dumps(index, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
+        self._kv.write({"todos": self._todos, "events": self._events})
 
     # --- Search Indexes ---
 
     def _rebuild_search_indexes(self):
         self._todo_idx = NgramIndex(3)
         self._event_idx = NgramIndex(3)
-        self._conv_text_idx = NgramIndex(3)
-        self._conv_text_idx_built = False
         self._trie = SearchTrie()
         for t in self._todos:
             self._index_todo(t)
@@ -158,31 +75,6 @@ class DataStore:
 
     def _unindex_event(self, event_id: str):
         self._event_idx.remove(event_id)
-
-    def _ensure_conv_text_index(self):
-        if self._conv_text_idx_built:
-            return
-        with self._lock:
-            if self._conv_text_idx_built:
-                return
-            # The id index is otherwise only loaded by list/create; without this a fresh
-            # process indexes zero conversations and then marks the index as built.
-            if not self._conv_idx:
-                self._load_index()
-            for entry in list(self._conv_idx.values()):
-                conv = self.get_conversation(entry["id"])
-                if conv:
-                    self._index_conversation(conv)
-            self._conv_text_idx_built = True
-
-    def _index_conversation(self, conv: dict):
-        text = conv.get("title", "") or ""
-        for m in conv.get("messages", []):
-            text += " " + (m.get("content") or "")
-        self._conv_text_idx.add(conv["id"], text)
-
-    def _unindex_conversation(self, conv_id: str):
-        self._conv_text_idx.remove(conv_id)
 
     # --- Todos & Events ---------------------------------------------------
     # Thin adapters over the Planner store (backend/core/planner_store.py), which
@@ -378,169 +270,169 @@ class DataStore:
             instances.append(entity)
         return instances
 
-    # --- Conversations (per-day files) ---
+    # --- Conversations (SQLite: mayday.db) ---
+
+    _SCHEMA = """
+    CREATE TABLE IF NOT EXISTS conversations(
+        id TEXT PRIMARY KEY, day TEXT NOT NULL, title TEXT, created_at TEXT, updated_at TEXT,
+        important INTEGER DEFAULT 0, extra TEXT);
+    CREATE INDEX IF NOT EXISTS ix_conv_day ON conversations(day);
+    CREATE TABLE IF NOT EXISTS messages(
+        id INTEGER PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL, content TEXT, doc TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS ix_msg_conv ON messages(conversation_id, seq);
+    CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+        content, content='messages', content_rowid='id', tokenize='porter unicode61');
+    CREATE TRIGGER IF NOT EXISTS msg_ai AFTER INSERT ON messages BEGIN
+        INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content); END;
+    CREATE TRIGGER IF NOT EXISTS msg_ad AFTER DELETE ON messages BEGIN
+        INSERT INTO messages_fts(messages_fts, rowid, content) VALUES ('delete', old.id, old.content); END;
+    CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+    """
+    _CONV_COLS = ("id", "title", "created_at", "updated_at", "important", "messages")
+
+    def _init_conv_dir(self):
+        from backend.db.database import Database
+        self._db = Database(self._path.parent / "mayday.db")
+        self._db.conn.executescript(self._SCHEMA)
+        self._import_conversation_files(self._path.parent / "conversations")
+
+    def _insert_conv(self, c, day: str, conv: dict) -> None:
+        extra = {k: v for k, v in conv.items() if k not in self._CONV_COLS}
+        c.execute("INSERT INTO conversations VALUES (?,?,?,?,?,?,?)",
+                  (conv["id"], day, conv.get("title", ""), conv.get("created_at", ""), conv.get("updated_at", ""),
+                   int(bool(conv.get("important"))), json.dumps(extra, ensure_ascii=False) if extra else None))
+        for i, m in enumerate(conv.get("messages", [])):
+            self._insert_msg(c, conv["id"], i, m)
+
+    @staticmethod
+    def _insert_msg(c, conv_id: str, seq: int, msg: dict) -> None:
+        text = msg.get("content")
+        c.execute("INSERT INTO messages(conversation_id, seq, content, doc) VALUES (?,?,?,?)",
+                  (conv_id, seq, text if isinstance(text, str) else "", json.dumps(msg, ensure_ascii=False)))
+
+    def _import_conversation_files(self, conv_dir: Path) -> None:
+        """One-time import of the per-day JSON files (left untouched as a backup)."""
+        db = self._db
+        if db.conn.execute("SELECT 1 FROM meta WHERE key='conversations_imported'").fetchone() or not conv_dir.is_dir():
+            return
+        with db.transaction() as c:
+            for p in sorted(conv_dir.glob("????-??-??.json")):
+                try:
+                    convs = json.loads(p.read_text(encoding="utf-8")).get("conversations", [])
+                except (json.JSONDecodeError, OSError):
+                    import logging
+                    logging.getLogger(__name__).warning("conversations import: cannot read %s, skipped (file left on disk)", p)
+                    continue
+                for conv in convs:
+                    if not c.execute("SELECT 1 FROM conversations WHERE id=?", (conv["id"],)).fetchone():
+                        self._insert_conv(c, p.stem, conv)
+            c.execute("INSERT INTO meta VALUES ('conversations_imported', ?)", (_utcnow(),))
+
+    def _row_conv(self, r) -> dict:
+        conv = {"id": r["id"], "title": r["title"], "created_at": r["created_at"],
+                "updated_at": r["updated_at"], "important": bool(r["important"])}
+        if r["extra"]:
+            conv.update(json.loads(r["extra"]))
+        conv["messages"] = [json.loads(m["doc"]) for m in self._db.conn.execute(
+            "SELECT doc FROM messages WHERE conversation_id=? ORDER BY seq", (r["id"],))]
+        return conv
 
     def create_conversation(self, title: str = "New conversation", important: bool = False) -> dict:
-        with self._lock:
-            conv = {
-                "id": uuid.uuid4().hex[:12],
-                "title": title,
-                "created_at": _utcnow(),
-                "updated_at": _utcnow(),
-                "messages": [],
-                "important": bool(important),
-            }
-            date_str = _today_str()
-            day = self._load_day(date_str)
-            day["conversations"].append(conv)
-            self._save_day(date_str, day)
+        conv = {"id": uuid.uuid4().hex[:12], "title": title, "created_at": _utcnow(),
+                "updated_at": _utcnow(), "messages": [], "important": bool(important)}
+        with self._db.transaction() as c:
+            self._insert_conv(c, _today_str(), conv)
+        try:
+            from backend.core.awareness_observer import hook_conversation_saved
+            hook_conversation_saved(conv)
+        except Exception:
+            # Observer is additive — never let it break persistence.
+            pass
+        return conv
+
+    def set_conversation_important(self, conversation_id: str, important: bool = True) -> bool:
+        with self._db.lock:
+            n = self._db.conn.execute("UPDATE conversations SET important=? WHERE id=?",
+                                      (int(bool(important)), conversation_id)).rowcount
+        if not n:
+            return False
+        from backend.memory.knowledge_graph import get_graph
+        try:
+            get_graph().set_conversation_important_flag(conversation_id, bool(important))
+        except Exception:
+            pass
+        return True
+
+    def add_message(self, conversation_id: str, role: str, content: str, tool_call_id: str | None = None, tool_calls: list | None = None) -> dict | None:
+        # content may be None for tool-call-only assistant turns; coerce so title slicing below is safe.
+        content = content if isinstance(content, str) else ""
+        msg = {"role": role, "content": content, "timestamp": _utcnow()}
+        if tool_call_id:
+            msg["tool_call_id"] = tool_call_id
+        if tool_calls is not None:
+            msg["tool_calls"] = tool_calls
+        with self._db.transaction() as c:
+            if not c.execute("SELECT 1 FROM conversations WHERE id=?", (conversation_id,)).fetchone():
+                return None
+            seq = c.execute("SELECT COALESCE(MAX(seq)+1, 0) FROM messages WHERE conversation_id=?",
+                            (conversation_id,)).fetchone()[0]
+            self._insert_msg(c, conversation_id, seq, msg)
+            c.execute("UPDATE conversations SET updated_at=? WHERE id=?", (_utcnow(), conversation_id))
+            if seq == 0 and role == "user":
+                c.execute("UPDATE conversations SET title=? WHERE id=?", (content[:60], conversation_id))
+        if role == "user":
             try:
                 from backend.core.awareness_observer import hook_conversation_saved
-                hook_conversation_saved(conv)
+                hook_conversation_saved(self.get_conversation(conversation_id))
             except Exception:
                 # Observer is additive — never let it break persistence.
                 pass
-            index = self._load_index()
-            entry = {
-                "id": conv["id"],
-                "date": date_str,
-                "title": title,
-                "message_count": 0,
-                "important": bool(important),
-            }
-            index.append(entry)
-            self._conv_idx[conv["id"]] = entry
-            self._save_index(index)
-            self._index_conversation(conv)
-            return conv
-
-    def set_conversation_important(self, conversation_id: str, important: bool = True) -> bool:
-        with self._lock:
-            entry = self._conv_idx.get(conversation_id)
-            if not entry:
-                return False
-            important = bool(important)
-            entry["important"] = important
-            day = self._load_day(entry["date"])
-            changed = False
-            for conv in day["conversations"]:
-                if conv["id"] == conversation_id:
-                    conv["important"] = important
-                    changed = True
-                    break
-            if changed:
-                self._save_day(entry["date"], day)
-                self._save_index(list(self._conv_idx.values()))
-                from backend.memory.knowledge_graph import get_graph
-                try:
-                    get_graph().set_conversation_important_flag(conversation_id, important)
-                except Exception:
-                    pass
-                return True
-            return False
-
-    def add_message(self, conversation_id: str, role: str, content: str, tool_call_id: str | None = None, tool_calls: list | None = None) -> dict | None:
-        # content may be None for tool-call-only assistant turns (native
-        # tool_calls with null content). Coerce centrally: None poisons
-        # _index_conversation (" " + None) and title slicing below.
-        content = content if isinstance(content, str) else ""
-        with self._lock:
-            entry = self._conv_idx.get(conversation_id)
-            if not entry:
-                return None
-            day = self._load_day(entry["date"])
-            for conv in day["conversations"]:
-                if conv["id"] == conversation_id:
-                    msg = {
-                        "role": role,
-                        "content": content,
-                        "timestamp": _utcnow(),
-                    }
-                    if tool_call_id:
-                        msg["tool_call_id"] = tool_call_id
-                    if tool_calls is not None:
-                        msg["tool_calls"] = tool_calls
-                    conv["messages"].append(msg)
-                    conv["updated_at"] = _utcnow()
-                    if len(conv["messages"]) == 1 and role == "user":
-                        conv["title"] = content[:60]
-                        entry["title"] = conv["title"]
-                    entry["message_count"] = len(conv["messages"])
-                    self._save_day(entry["date"], day)
-                    self._save_index(list(self._conv_idx.values()))
-                    self._index_conversation(conv)
-                    if role == "user":
-                        try:
-                            from backend.core.awareness_observer import hook_conversation_saved
-                            hook_conversation_saved(conv)
-                        except Exception:
-                            # Observer is additive — never let it break persistence.
-                            pass
-                    return msg
-            return None
+        return msg
 
     def get_conversation(self, conversation_id: str) -> dict | None:
-        with self._lock:
-            entry = self._conv_idx.get(conversation_id)
-            if not entry:
-                return None
-            day = self._load_day(entry["date"])
-            for conv in day["conversations"]:
-                if conv["id"] == conversation_id:
-                    return conv
-            return None
+        r = self._db.conn.execute("SELECT * FROM conversations WHERE id=?", (conversation_id,)).fetchone()
+        return self._row_conv(r) if r else None
+
+    def search_conversations(self, query: str, limit: int = 20) -> list[dict]:
+        """Ranked (bm25) conversations whose title or messages match; each has a text snippet."""
+        words = [w.replace('"', '""') for w in query.split()]
+        if not words:
+            return []
+        match = " ".join(f'"{w}"*' for w in words)
+        like = "%" + query.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+        c = self._db.conn
+        hits = c.execute(
+            """SELECT cv.id, cv.title, cv.day, h.snip FROM (
+                   SELECT rowid, rank, snippet(messages_fts, 0, '', '', '...', 12) AS snip
+                   FROM messages_fts WHERE messages_fts MATCH ? ORDER BY rank LIMIT ?) h
+               JOIN messages m ON m.id=h.rowid JOIN conversations cv ON cv.id=m.conversation_id
+               ORDER BY h.rank""", (match, limit * 5)).fetchall()
+        out: dict[str, dict] = {}
+        for r in hits:
+            out.setdefault(r["id"], {"id": r["id"], "title": r["title"], "date": r["day"], "snippet": r["snip"]})
+        for r in c.execute("SELECT id, title, day FROM conversations WHERE title LIKE ? ESCAPE '!'", (like,)):
+            out.setdefault(r["id"], {"id": r["id"], "title": r["title"], "date": r["day"], "snippet": r["title"]})
+        return list(out.values())[:limit]
 
     def list_conversations(self, date: str | None = None, query: str = "") -> list[dict]:
-        with self._lock:
-            self._load_index()
-            entries = list(self._conv_idx.values())
-            if date:
-                entries = [e for e in entries if e["date"] == date]
-            if query:
-                self._ensure_conv_text_index()
-                conv_ids = set(self._conv_text_idx.search_top(query))
-                entries = [e for e in entries if e["id"] in conv_ids]
-            sorted_entries = sorted(entries, key=lambda e: e.get("date", ""), reverse=True)
-
-            day_cache: dict[str, dict] = {}
-            result = []
-            for entry in sorted_entries:
-                day = day_cache.get(entry["date"])
-                if day is None:
-                    day = self._load_day(entry["date"])
-                    day_cache[entry["date"]] = day
-                for conv in day["conversations"]:
-                    if conv["id"] == entry["id"]:
-                        conv_slim = {
-                            "id": conv["id"],
-                            "title": conv["title"],
-                            "created_at": conv["created_at"],
-                            "updated_at": conv["updated_at"],
-                            "message_count": len(conv["messages"]),
-                            "important": conv.get("important", False),
-                        }
-                        result.append(conv_slim)
-                        break
-            return result
+        sql = "SELECT c.*, (SELECT COUNT(*) FROM messages m WHERE m.conversation_id=c.id) AS n FROM conversations c"
+        where, args = [], []
+        if date:
+            where.append("c.day=?")
+            args.append(date)
+        if query:
+            ids = [r["id"] for r in self.search_conversations(query, 100_000)]
+            where.append(f"c.id IN ({','.join('?' * len(ids))})")
+            args += ids
+        rows = self._db.conn.execute(
+            sql + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY c.day DESC, c.rowid", args)
+        return [{"id": r["id"], "title": r["title"], "created_at": r["created_at"], "updated_at": r["updated_at"],
+                 "message_count": r["n"], "important": bool(r["important"])} for r in rows]
 
     def delete_conversation(self, conversation_id: str) -> bool:
-        with self._lock:
-            entry = self._conv_idx.get(conversation_id)
-            if not entry:
-                return False
-            day = self._load_day(entry["date"])
-            before = len(day["conversations"])
-            day["conversations"] = [c for c in day["conversations"] if c["id"] != conversation_id]
-            if len(day["conversations"]) == before:
-                return False
-            if day["conversations"]:
-                self._save_day(entry["date"], day)
-            else:
-                self._daily_path(entry["date"]).unlink(missing_ok=True)
-            self._conv_idx.pop(conversation_id, None)
-            self._save_index(list(self._conv_idx.values()))
-            self._unindex_conversation(conversation_id)
-            return True
+        with self._db.lock:
+            return self._db.conn.execute("DELETE FROM conversations WHERE id=?", (conversation_id,)).rowcount > 0
 
     def get_recent_messages(self, conversation_id: str, limit: int = 20) -> list[dict]:
         """Model context. Inline OpenUI specs (``ui``) stay in storage for the UI but are
@@ -549,12 +441,12 @@ class DataStore:
         The window never starts mid tool block: a ``role: tool`` first entry would
         leave its parent assistant ``tool_calls`` turn outside the window, which
         OpenAI-compatible providers reject with HTTP 400."""
-        conv = self.get_conversation(conversation_id)
-        if conv:
-            messages = conv["messages"]
-            start = _include_tool_parent(messages, max(0, len(messages) - limit))
-            return [_without_ui(m) for m in messages[start:]]
-        return []
+        # +64 rows so _include_tool_parent (bounded to 64) can look back past the window.
+        rows = self._db.conn.execute("SELECT doc FROM messages WHERE conversation_id=? ORDER BY seq DESC LIMIT ?",
+                                     (conversation_id, limit + 64)).fetchall()
+        messages = [json.loads(r["doc"]) for r in reversed(rows)]
+        start = _include_tool_parent(messages, max(0, len(messages) - limit))
+        return [_without_ui(m) for m in messages[start:]]
 
 
 def _include_tool_parent(messages: list[dict], start: int) -> int:

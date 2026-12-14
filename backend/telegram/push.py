@@ -29,6 +29,30 @@ def _targets() -> tuple[str, list[int]]:
     return token, chats
 
 
+def push_file(path: str, caption: str = "") -> tuple[bool, str]:
+    """Send one file to the owner's chat(s). Returns (ok, reason-if-not)."""
+    token, chats = _targets()
+    if not token or not chats:
+        return False, "Telegram isn't set up: add your chat id to telegram.allowed_chat_ids in config.yaml"
+    p = Path(path)
+    if not p.is_file():
+        return False, "file not found"
+    if p.stat().st_size >= 49_000_000:
+        return False, "file is over Telegram's 50 MB limit"
+    ok = False
+    with httpx.Client(timeout=120) as client:
+        for chat in chats:
+            try:
+                with p.open("rb") as fh:
+                    client.post(API.format(token=token, method="sendDocument"),
+                                data={"chat_id": str(chat), "caption": caption[:900]},
+                                files={"document": (p.name, fh)}).raise_for_status()
+                ok = True
+            except Exception as e:
+                logger.warning("telegram file push to %s failed: %s", chat, e)
+    return ok, "" if ok else "Telegram rejected the upload"
+
+
 def push_research(title: str, summary: str, reports: list[str] | None = None) -> bool:
     """Send the summary (+ report files) to the owner's chat(s). True if at least one chat got it."""
     token, chats = _targets()

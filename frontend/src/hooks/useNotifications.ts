@@ -20,12 +20,14 @@ interface NotificationMessage {
   action_id?: string | null
   has_action?: boolean
   chat_prompt?: string | null
+  /** A6 privacy compartment of the suggestion (work / personal / family / finance / health) */
+  compartment?: string | null
 }
 
 export type Toast = {
   id: string; title: string; body: string; item_id?: string; actions?: ('done' | 'snooze')[]
   suggestion_id?: string; why?: string; mode?: 'nudge' | 'framing' | 'autonomous'; options?: string[]
-  action_id?: string | null; has_action?: boolean; chat_prompt?: string | null
+  action_id?: string | null; has_action?: boolean; chat_prompt?: string | null; compartment?: string | null
 }
 type ToastHandler = (toast: Toast) => void
 
@@ -93,7 +95,8 @@ export function useNotifications() {
           if (item.category !== 'custom_reminder') {
             emitToast({ id: item.id, title: item.title, body: item.body, item_id: item.item_id, actions: item.actions,
               suggestion_id: item.suggestion_id, why: item.why, mode: item.mode, options: item.options,
-              action_id: item.action_id, has_action: item.has_action, chat_prompt: item.chat_prompt })
+              action_id: item.action_id, has_action: item.has_action, chat_prompt: item.chat_prompt,
+              compartment: item.compartment })
             if (item.item_id) window.dispatchEvent(new CustomEvent('planner-changed'))
           }
 

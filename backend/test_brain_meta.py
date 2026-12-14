@@ -65,7 +65,9 @@ def test_explain_returns_stored_reason():
                              evidence=[f["id"]], source="test", decision="suggest")
     s = ledger.record_suggestion(type="nudge", mode="nudge", text="Nudge Dinesh?", why=c["why"],
                                  candidate_id=c["id"])
-    assert ledger.explain(s["id"]) == {"id": s["id"], "why": c["why"], "evidence": [f["id"]]}
+    got = ledger.explain(s["id"])
+    assert {k: got[k] for k in ("id", "why", "evidence")} == {"id": s["id"], "why": c["why"], "evidence": [f["id"]]}
+    assert got["chips"] == [{"id": f["id"], "kind": "fact", "label": "x y"}]      # readable evidence, added in A6
 
 
 # ---------------------------------------------------------------- feedback parsing
@@ -89,6 +91,7 @@ def test_outcomes_update_type_stats_and_threshold():
 def test_expired_suggestion_counts_as_ignored():
     past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
     s = ledger.record_suggestion(type="brief", mode="nudge", text="t", why="w", expires_at=past)
+    ledger.mark_seen(s["id"])        # only a suggestion a visible UI showed can be "ignored"
     assert ledger.expire_suggestions() == 1
     assert kg()._store._rows("SELECT outcome FROM suggestions WHERE id=?", (s["id"],))[0]["outcome"] == "ignored"
     assert fb.type_stat("brief")["ignores"] == 1

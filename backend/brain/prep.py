@@ -71,6 +71,26 @@ def _people_in(text: str) -> list[dict]:
     return out
 
 
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def _mail_people(text: str, people: list[dict]) -> list[dict]:
+    """Emails written in the event (e.g. pasted attendees) -> known mail contacts, added once each."""
+    try:
+        from backend.brain.watch import contacts
+        from backend.brain.watch.threads import hash_addr
+        for addr in dict.fromkeys(a.lower() for a in _EMAIL.findall(text)):
+            row = contacts._store()._rows("SELECT hash, name, person_name FROM mail_contacts WHERE hash=?",
+                                          (hash_addr(addr),))
+            if row:
+                name = row[0]["person_name"] or row[0]["name"]
+                if not any(p["name"].lower() == (name or "").lower() for p in people):
+                    people.append({"name": name, "mail_hash": row[0]["hash"]})
+    except Exception:
+        pass
+    return people
+
+
 def targets(now: datetime) -> list[dict]:
     from backend.core.planner_store import get_planner
     p = get_planner()
@@ -84,7 +104,7 @@ def targets(now: datetime) -> list[dict]:
             for inst in p.expand(i, now, hi):
                 if not _has_time(inst.get("start_at")):
                     continue
-                people = _people_in(text)
+                people = _mail_people(text, _people_in(text))
                 if people or PREP_WORDS.search(text):
                     out.append({"key": f"{i['id']}:{inst['start_at']}", "id": i["id"], "kind": "event",
                                 "title": i.get("title", ""), "notes": i.get("notes", ""),
@@ -166,22 +186,58 @@ def gather(target: dict) -> list[dict]:
             add("research", f"research:{hit.get('topic')}", f"Research ({hit.get('topic')}): {hit.get('snippet', '')}")
     except Exception:
         pass
-    # related emails (read-only metadata)
+    # mail: client file, open threads both ways, promises (local tables only; no Gmail call)
     if _cfg()["use_gmail"]:
         try:
-            from backend.core.gmail_service import get_message, is_authenticated, list_messages
-            if is_authenticated("agent"):
-                q = " OR ".join(f'"{p.get("email") or p["name"]}"' for p in target.get("people", [])[:3])
-                if q:
-                    ids = (list_messages(query=f"({q}) newer_than:14d", max_results=3) or {}).get("messages") or []
-                    for m in ids[:3]:
-                        meta = get_message(m["id"], fmt="metadata", metadata_headers=["Subject"])
-                        subj = next((h.get("value") for h in (meta.get("payload") or {}).get("headers", [])
-                                     if h.get("name") == "Subject"), "")
-                        add("email", f"gmail:{m['id']}", f"Email: {subj} — {meta.get('snippet', '')}")
+            _mail_facts(target, add)
         except Exception as e:
-            logger.debug("prep gmail: %s", e)
+            logger.debug("prep mail: %s", e)
     return src
+
+
+_PRIV = "COALESCE({0}comp,'') NOT IN ('health','finance')"
+
+
+def _mail_facts(target: dict, add) -> None:
+    """Linked mail contacts of the target's people -> brief lines, owed threads, open promises. Health/finance
+    threads and promises are skipped: their text would reach the cloud model."""
+    from backend.brain.watch import contacts
+    store = contacts._store()
+    hashes: list[str] = []
+    for p in target.get("people", []):
+        if p.get("mail_hash"):
+            hashes.append(p["mail_hash"])
+            continue
+        for key in (p.get("planner_id") and f"pl:{p['planner_id']}", p.get("node_id") and f"kg:{p['node_id']}",
+                    p.get("name")):
+            rows = contacts.for_person(key) if key else []
+            if rows:
+                hashes += [r["hash"] for r in rows[:2]]
+                break
+    for h in dict.fromkeys(x for x in hashes if not contacts._private(x)):
+        b = contacts.brief(h=h)
+        for ln in (b or {}).get("lines", []):
+            add("email", f"mail:{b['evidence']}", ln)
+        for t in store._rows("SELECT * FROM mail_threads WHERE counterpart=? AND owed IN ('you','them') AND "
+                             + _PRIV.format("") + " ORDER BY last_ts DESC LIMIT 4", (h,)):
+            what = "You owe a reply to" if t["owed"] == "you" else "Waiting on their reply to"
+            add("email", f"mail:{t['account']}:{t['last_msg'] or t['thread_id']}",
+                f"{what} \"{t['title']}\" (since {(t['last_ts'] or '')[:10]})")
+        for pr in store._rows("SELECT p.* FROM mail_promises p JOIN mail_threads t ON p.account=t.account AND "
+                              "p.thread_id=t.thread_id WHERE t.counterpart=? AND p.status='open' AND "
+                              + _PRIV.format("p.") + " ORDER BY p.due_at LIMIT 3", (h,)):
+            add("email", f"mail:{pr['account']}:{pr['msg_id']}",
+                f"You promised by mail: {pr['what']} (due {pr['due_at']})")
+    if hashes:
+        return
+    for p in target.get("people", [])[:3]:          # no linked contact: subjects already stored, by first name
+        first = (p.get("name") or "").split()[0] if p.get("name") else ""
+        if len(first) < 3:
+            continue
+        for t in store._rows("SELECT * FROM mail_threads WHERE who LIKE ? AND " + _PRIV.format("")
+                             + " ORDER BY last_ts DESC LIMIT 2", (f"%{first}%",)):
+            add("email", f"mail:{t['account']}:{t['last_msg'] or t['thread_id']}",
+                f"Mail with {t['who']}: \"{t['title']}\" ({(t['last_ts'] or '')[:10]})")
 
 
 # ------------------------------------------------------------------ build (one model call)
@@ -254,8 +310,8 @@ def run(now: datetime | None = None, llm=None) -> list[dict]:
             break
         sources = gather(t)
         if llm is None:
-            from backend.assistant.llm_client import get_worker_client
-            llm = get_worker_client()
+            from backend.brain.budget import worker
+            llm = worker("prep")
         try:
             pack = build(t, llm, sources)
         except Exception as e:
@@ -281,6 +337,11 @@ def run(now: datetime | None = None, llm=None) -> list[dict]:
     return results
 
 
+def _app_url() -> str:
+    from backend.core.config import load_config
+    return f"http://127.0.0.1:{((load_config().get('server') or {}).get('port')) or 8771}/"
+
+
 def announce(now: datetime) -> list[dict]:
     """Shortly before the event (or for deadlines, in the morning), nudge that the pack is ready."""
     from backend.brain.proactive import submit
@@ -299,7 +360,16 @@ def announce(now: datetime) -> list[dict]:
                              f"{len(json.loads(r['content'])['briefing'])} key points.",
                       "evidence": [f"p:{r['target_id']}"], "value": 0.75,
                       "urgency": "urgent" if minutes <= _cfg()["show_before_min"] else "timely",
-                      "confidence": 0.9, "mode": "nudge", "expires_in_min": max(30, int(minutes) + 30)})
+                      "confidence": 0.9, "mode": "nudge", "expires_in_min": max(30, int(minutes) + 30),
+                      "surface": "chip",   # a quiet chip; an urgent one (starting very soon) is still a toast
+                      "action": {"kind": "open_prep", "payload": {"target": _app_url()}}})
+        if minutes > 0:       # offer quiet time before it starts: toasts wait until it is over (Undo ends it)
+            submit({"type": "focus_offer", "source": "prep.announce", "dedupe": "focus:" + str(r["target_id"]),
+                    "text": f"Mute Mayday toasts for an hour while \"{r['title']}\" is on?",
+                    "why": f"\"{r['title']}\" starts at {r['starts_at'][11:16]}; urgent things would still come through.",
+                    "evidence": [f"p:{r['target_id']}"], "value": 0.5, "urgency": "low", "confidence": 0.8,
+                    "mode": "nudge", "surface": "chip", "expires_in_min": max(15, int(minutes)),
+                    "action": {"kind": "focus_mode_on", "payload": {"minutes": 60}}})
         with store._lock:
             store._conn.execute("UPDATE prep_packs SET announced_at=? WHERE id=?",
                                 (datetime.now(timezone.utc).isoformat(), r["id"]))

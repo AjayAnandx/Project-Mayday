@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import threading
+import time
 import uuid
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -66,8 +67,14 @@ def build_planner_notification(alert: dict) -> dict:
 def _auto_draft_nudge(item_id: str) -> bool:
     """Draft (never send) a follow-up email for a waiting item. True if drafted."""
     try:
-        from backend.core.planner_nudge import draft_nudge
-        return bool(draft_nudge(item_id, automatic=True).get("drafted"))
+        # Through the ledger (A4): the draft shows up in "What Mayday did" with a reason and an Undo that deletes it.
+        from backend.brain.proactive import execute
+        execute("planner_nudge_draft", {"item_id": item_id, "automatic": True}, mode="silent_prep",
+                why="A follow-up on a waiting-on item was due, so Mayday drafted a polite chase (never sent).",
+                evidence=[f"p:{item_id}"])
+        return True
+    except ValueError:
+        return False            # nothing was drafted (recently chased, no email saved...): not an error
     except Exception as e:
         logger.warning("auto nudge draft failed for %s: %s", item_id, e)
         return False
@@ -81,6 +88,7 @@ class Scheduler:
         self._fired_notifications: list[dict] = []   # legacy drain-on-read buffer
         self._broadcast: list[tuple[int, dict]] = []  # (seq, notification) for multi-client reads
         self._seq = 0
+        self._last_poll: float | None = None          # monotonic time of the last UI poll (see ui_reachable)
 
     # ── reminder API (backed by the Planner store; kind="reminder") ──────────
     @staticmethod
@@ -145,6 +153,20 @@ class Scheduler:
                 return {"seq": self._seq, "items": []}
             return {"seq": self._seq, "items": [n for s, n in self._broadcast if s > since]}
 
+    def note_poll(self) -> float | None:
+        """A UI asked for notifications. Returns seconds since the previous poll (None = first ever)."""
+        now = time.monotonic()
+        with self._lock:
+            prev, self._last_poll = self._last_poll, now
+        return None if prev is None else now - prev
+
+    def ui_reachable(self, window_s: float) -> bool:
+        """Is some Mayday window polling? Every open tab polls every 3 s (a hidden one about once a
+        minute), so a toast fired when nobody has polled recently would be lost."""
+        with self._lock:
+            last = self._last_poll
+        return last is not None and time.monotonic() - last <= window_s
+
     def _deliver(self, n: dict):
         """Single delivery path: broadcast log (multi-tab UI) + legacy drain buffer + WS queue."""
         with self._lock:
@@ -199,6 +221,12 @@ class Scheduler:
                         n["body"] += " — a polite follow-up draft is waiting in Gmail for your approval."
                 self._deliver(n)
                 planner.mark_fired(alert["key"])
+                try:
+                    from backend.brain.watch import note
+                    note("planner", "planner_alert", f"{str(alert['reason']).replace('_', ' ')}: {alert['item'].get('title', '')}",
+                         reason="you were notified", ref=alert["key"])
+                except Exception:
+                    pass
         except Exception as e:
             logger.exception("Scheduler _check_planner error: %s", e)
 
@@ -224,7 +252,13 @@ class Scheduler:
         if not cfg.get("enabled", True):
             return
         account = (cfg.get("account") or "agent").strip() or "agent"
-        accounts = ["agent", "user"] if account == "both" else ["agent"]
+        try:
+            from backend.core import mailboxes
+            accounts = ([a["id"] for a in mailboxes.accounts() if a.get("enabled", True)]
+                        if account == "both" else ["agent"])
+        except Exception as e:
+            logger.warning("Scheduler mailbox registry unreadable: %s", e)
+            accounts = ["agent", "user"] if account == "both" else ["agent"]
         try:
             from backend.core import gmail_store
             from backend.core.gmail_service import NeedsOAuth
@@ -237,6 +271,11 @@ class Scheduler:
                 await loop.run_in_executor(None, self._sync_gmail_account, acct)
             except Exception as e:
                 logger.warning("Scheduler _check_gmail(%s) error: %s", acct, e)
+        try:   # reply-owed chips, they-owe waiting items, retry of failed messages (FRD FR-R, NFR-R2)
+            from backend.brain.watch import threads
+            await loop.run_in_executor(None, threads.scan)
+        except Exception as e:
+            logger.warning("Scheduler mail owed scan error: %s", e)
 
     def _sync_gmail_account(self, account: str) -> None:
         from backend.core import gmail_store
@@ -274,10 +313,29 @@ class Scheduler:
                                                lambda m, _a=account: get_message(m, fmt="metadata", account=_a))
             if hist.get("historyId"):
                 gmail_store.set_history_id(account, str(hist["historyId"]))
-        except NeedsOAuth:
-            pass  # not connected — stay silent until user connects
+            self._mailbox_status(account, "ok")
+        except NeedsOAuth as e:
+            # never connected: stay quiet; connected once but the token died: say so, once (FR-A7)
+            from backend.core.gmail_service import get_token_path
+            if get_token_path(account).exists():
+                if self._mailbox_status(account, "needs_reconnect"):
+                    logger.warning("Gmail mailbox %s needs reconnecting: %s", account, e)
+                    self.fire_notification("Reconnect mailbox", f"Gmail sign-in for '{account}' expired. "
+                                           "Reconnect it from the Dashboard.", category="email", action_page="dashboard")
+            else:
+                self._mailbox_status(account, "not_connected")
         except Exception as e:
             logger.warning("Gmail sync(%s) failed: %s", account, e)
+
+    @staticmethod
+    def _mailbox_status(account: str, status: str) -> bool:
+        """Record a mailbox's sync status; True only when it changed. Never raises."""
+        try:
+            from backend.core import mailboxes
+            return mailboxes.set_status(account, status)
+        except Exception as e:
+            logger.debug("mailbox status not recorded: %s", e)
+            return False
 
     def _notify_gmail_message(self, account: str, message_id: str, fetch) -> None:
         key = f"gmail:{account}:{message_id}"
@@ -293,6 +351,14 @@ class Scheduler:
                 for h in ((meta.get("payload", {}) or {}).get("headers", []) or [])}
         frm, subject = hdrs.get("From", "?"), hdrs.get("Subject", "(no subject)")
         tid = meta.get("threadId", "")
+        if "SENT" in (meta.get("labelIds") or []):
+            # the user's own sent mail: no "New Email" alert, no urgency signal; it only updates thread state
+            try:
+                from backend.brain.watch import on_email
+                on_email(account, message_id)
+            except Exception as e:
+                logger.debug("watch hook failed: %s", e)
+            return
         self.fire_notification("New Email", f"{frm}: {subject}",
                                category="email", action_page="chat")
         # Brain V3 P8: urgent-message signal (sender identity reduced to "known"/"unknown").
@@ -315,6 +381,12 @@ class Scheduler:
             get_operation_log().record("create", "email", message_id, subject)
         except Exception:
             pass
+        # A1b: understand the mail (invite? proposed time? request?) and log one decision. Never raises.
+        try:
+            from backend.brain.watch import on_email
+            on_email(account, message_id)
+        except Exception as e:
+            logger.debug("watch hook failed: %s", e)
 
     async def _check_commute(self):
         """Commute guard: for events starting in ~15-45 min with a place-like
@@ -394,6 +466,12 @@ class Scheduler:
                         f"{ev.get('title', 'Event')} at {start[11:16]} — "
                         f"{fmt_duration(dur)} with traffic to {h['name']}.",
                         category="commute", action_page="chat")
+                    try:
+                        from backend.brain.watch import note
+                        note("commute", "commute_tight", f"time to leave for {ev.get('title', 'an event')}",
+                             reason="you were nudged", ref=key)
+                    except Exception:
+                        pass
                     try:
                         from backend.brain.signals import publish
                         static = best.get("static_duration_s") or dur

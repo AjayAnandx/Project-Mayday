@@ -1,5 +1,23 @@
 ﻿# Implementation Plans
 
+## Audit summary (2026-12-03) — nothing was implemented for this audit
+
+Checked by: every backend module imported (215 ok, 1 fails), every file path cited per section tested for existence.
+
+| State | Sections |
+|-------|----------|
+| ✅ Built and importable | Everything headed "Implementation Complete", Research Store v2, Music, Gmail consumer mailbox, Personal Gmail watch, Google Maps, Telegram bridge, Brain V2/V3 |
+| 🟡 Partly built | Master Genesis (`evolution.py` only), Brain V3 P15 (`smoke.personal.yaml` missing), Proactive V4 (A3, A5, A6 Telegram channel, A7 not built) |
+| ❌ Not built | Food ordering via Swiggy/Zomato MCP and Planner People contact profiles (both planned Dec 4, last two sections), `mayday.db` SQLite move, Self-Improving Mayday, "Need to Refine Idea" (JSON export/import, suggestion chips) |
+| ⚠ Does not run | Telegram (`allowed_chat_ids` empty). DSPy was fixed 2026-12-04 (interactive tier only) |
+
+Cited in older sections but no longer in the repo (the plan text is history, not current):
+- Tests: `test_operation_log.py`, `test_dispatch_repair.py`, `test_dup_guard.py` (deleted in the "relocate tests" commits); `test_memory_graph_sync`, `test_data_export`, `test_locate_file`, `test_md_pdf`, `test_telegram` were never tracked.
+- Frontend: `StatsSummary.tsx`, `ArtifactPanel.tsx`, `DataImportPanel.tsx`, `TodoDialog.tsx`, `EventDialog.tsx`, `DocumentViewer.tsx`, `UploadDialog.tsx`, `useDeepgramVoice.ts`, `SuggestionChips.tsx`, `useSuggestions.ts`.
+- Backend: `chat_engine.py`, `telegram/engine.py`, `telegram/output_adapter.py`, `voice/stt.py` `tts.py` `vad.py` (replaced by Deepgram), `core/cdp_health.py`, `assistant/research_tools.py`, `api/export.py`, `api/suggestions.py`.
+
+Known hazard: this file has old stray control characters (0x7, 0x8) in a design table, and an unsaved IDE copy can overwrite edits.
+
 ---
 
 ## MCP Integration — Implementation Complete
@@ -2600,7 +2618,7 @@ User: "what we had done in the API project"
 
 ---
 
-## Need to Refine Idea
+## Need to Refine Idea — ❌ NOT BUILT (audited 2026-12-03: no `api/export.py`, `api/suggestions.py`, `SuggestionChips.tsx` or `useSuggestions.ts`)
 
 ### 3c. Data Export/Import
 
@@ -4421,7 +4439,7 @@ User: "redesign my portfolio"
 
 ## Master Genesis â€” Autonomous Website Evolution
 
-### Status - PLANNED
+### Status - 🟡 PARTLY BUILT (audited 2026-12-03): `evolution.py` and `build_lesson` graph nodes exist; the autonomous website-evolution loop is not wired.
 
 ### Goal
 Mayday should get progressively better at creating websites with every build â€” autonomously. After each build, it runs a self-retrospective, extracts structured lessons, stores them as preferences, and those preferences automatically shape the next build. A compounding improvement cycle that doesn't require manual teaching.
@@ -4800,7 +4818,7 @@ Saves ~20K tokens per iteration x up to 20 iterations = up to 380K tokens per bu
 
 ## Research Store v2 — Refined Plan (Jul 27)
 
-### Status — REFINED FOR IMPLEMENTATION
+### Status — ✅ BUILT (audited 2026-12-03; heading was stale)
 
 ### Key Refinements over v1
 1. **Simplified data model**: No separate papers table — use `data_points[]`, `entities[]`, `findings[]` (flexible schema)
@@ -5679,7 +5697,7 @@ def suggest_chart_type(data_points: list, context: str = "") -> str:
 
 ## DSPy System Prompt Optimization — Implemented
 
-### Status — IMPLEMENTED (research complete; detailed Module A + Module B implementation plan saved to `DSPY.txt`; no code changes yet)
+### Status — ✅ Interactive tier WORKS (fixed 2026-12-04: `dspy 3.5.0` installed, compiler import guarded, `human_synth.json` + `intent_router.json` compiled on llama3.2:3b, live check ok). Research Modules A/B/C stay OFF in config and are untested. Production needs an Administrator restart of `MaydayBackend` to load `dspy`. Plan detail: `DSPY.txt`.
 
 ### Goal
 Apply DSPy ("program, don't prompt") techniques to Mayday's system prompt + tool-calling architecture to: (1) reduce input tokens, (2) improve tool-call accuracy, (3) keep/improve latency, (4) make prompt enhancement systematic instead of hand-edited.
@@ -5770,7 +5788,7 @@ Treat the 7 prompt sections as optimizable signatures; get tool-call correctness
 
 ## Mayday ↔ Telegram Bridge + PDF Export — Implementation Plan (Aug 14)
 
-### Status — PLANNED (no code yet)
+### Status — ✅ BUILT (audited 2026-12-03: `backend/telegram/` bot, push, session, commands exist). ⚠ Not running: `telegram.allowed_chat_ids` is empty in `config.yaml`. Files cited below that do not exist: `telegram/engine.py`, `telegram/output_adapter.py`, `chart_png.py` (deleted on purpose).
 
 ### Goal
 1. Connect Mayday to Telegram so the user can chat with the full LLM engine (tools, memory, MCP, skills) from anywhere.
@@ -5934,7 +5952,7 @@ telegram:
 
 ## Gmail API — Consumer Mailbox for Mayday (Dedicated `mayday@` @gmail.com) — Plan
 
-### Status — PLANNED (no code yet)
+### Status — ✅ BUILT (audited 2026-12-03: `core/gmail_service.py`, `functions/gmail_functions.py`, 9 `gmail_*` tools, inbound poll, dashboard badge)
 
 ### Decision (Confirmed Sep 2026)
 | Decision | Choice |
@@ -6185,7 +6203,7 @@ Register new group `gmail` in `function_registry.py:339` `GROUP_SETS` + `ToolSel
 
 ## Self-Improving Mayday — Daily World Evolution + Deep-Topic Mastery + No-Gate + Dup-Retain + Chrome DevTools + Genre Continuity — Plan
 
-### Status — PLANNED (no code yet, approved daily/auto-apply choices)
+### Status — ❌ MOSTLY NOT BUILT (audited 2026-12-03). Only `core/trend_monitor.py` exists, and it is off by default (`research.auto_trends.enabled`). Missing: `world_snapshots/`, scheduler `_check_world_snapshot` / `_check_trends`, `core/cdp_health.py`. (Approved daily/auto-apply choices below are still the intent.)
 
 ### Confirmed Choices (Sep 2026)
 | Choice | Value | Impact |
@@ -6300,7 +6318,7 @@ DEEP_QUERIES = {
 
 ## Google Maps for Mayday — Spot / Traffic / Destination / About-the-Place — Plan
 
-### Status — PLANNED (no code yet, Oct 2026)
+### Status — ✅ BUILT (audited 2026-12-03: maps service added in commit 460e294)
 
 ### Mapping (user need → Google API)
 | Need | API | Returns |
@@ -6368,7 +6386,7 @@ Register in `function_registry.py` + `GROUP_SETS["maps"]` in `chat.py` + aliases
 
 ## Personal Gmail Watch (Read-Only) — Plan
 
-### Status — PLANNED (no code yet, Oct 2026)
+### Status — ✅ BUILT (audited 2026-12-03: personal mailbox watch runs through the Gmail service and `brain/watch/`)
 
 ### Decision
 | Decision | Choice | Why |
@@ -6417,7 +6435,7 @@ Frontend: second badge line or combined count + pause toggle
 
 ---
 
-## Brain V3 — P15 Evaluation Suite + Brain Health Dashboard — TO IMPLEMENT (after go-live)
+## Brain V3 — P15 Evaluation Suite + Brain Health Dashboard — 🟡 BUILT (audited 2026-12-03: `backend/brain_eval/`, Health view; `smoke.personal.yaml` is missing)
 
 **Status (2026-11-20):** Brain V2 (P0–P7) and Brain V3 P8–P14 are done in code. See `BrainV2.md`,
 `BrainV3.md` (§8 "as built" sections), `docs/brain.md` and ADR-17. The user is going live first; P15 is
@@ -6486,3 +6504,391 @@ Then check:
 - Full suite: **566 passed, 2 skipped, 0 failed**.
 
 **Exit criteria:** the proactive suite runs nightly with a baseline recorded, and the Health view shows all metrics above from live data.
+
+
+---
+
+## Move Mayday's JSON data into a local SQLite database (`mayday.db`) — Plan (Nov 23) — ❌ NOT BUILT (audited 2026-12-03: no `backend/db/`, no `mayday.db`; only `brain.db` is on SQLite)
+
+### Context
+Most of Mayday's data still lives in JSON files that are rewritten whole on every change and searched with in-memory indexes rebuilt at every start. Measured on disk today:
+
+| Store | Size | Problem |
+|---|---|---|
+| Conversations (`conversations/*.json`, 71 day files, 584 convs) | 7.4 MB | Every `add_message` re-reads + rewrites a whole day file (up to 666 KB) **and** `index.json`; not atomic (crash = corrupt day). First search re-parses each day file once per conversation. |
+| Research (`Mayday Research/research.json`, 19 topics) | 2.9 MB | Every write outside `batch()` rewrites 2.9 MB; search index thrown away and fully rebuilt (incl. disk reads) whenever older than 10 s. |
+| Operation log (`operations/YYYY-MM.json`) | 3.7 MB, ~15k ops | Writes fine; startup parses everything into unbounded in-memory token indexes. |
+| Projects (`projects.json`) | 59 KB | Token usage / checkpoints / process register each rewrite the whole file. |
+| Planner (`planner/items.json`, `people.json`) | 12 KB | Every `mark_fired` alert rewrites items.json. |
+| Small state (gmail_state, approval_gates, music_history, component_store, screenshots/index, pdfs/index, digest/research/trend state, habitus) | tiny | Several read the file on **every call** (`approval_gate.is_gated` runs per chat turn); whole-file rewrites per music play. |
+
+Goal: faster writes (one row instead of a whole file), faster start-up (no full parse), safer data (transactions, no partial writes) and better retrieval (SQLite FTS5 with bm25 ranking, snippets, and optional embeddings) — without changing any public store API, so the ~300 call sites keep working.
+
+**Decisions (user-confirmed):** one new SQLite file `mayday.db` (separate from `brain.db`, which stays as is); migrate **store by store**, each behind a `json | sqlite` config switch, JSON files kept untouched as backup → instant rollback. Same approach Brain V2 used (ADR-17).
+
+**Out of scope:** `brain.db` / knowledge graph (already SQLite). Binary/large files stay on disk (PDF files, screenshots, research source snapshots, project artifacts) — the DB stores their metadata and paths only.
+
+### Architecture
+
+New package `backend/db/`:
+- `database.py` — `Database` singleton, modelled on `BrainStore.__init__` (`backend/brain/store.py:165-188`): one shared connection, `check_same_thread=False`, autocommit, `RLock` for writes, pragmas `journal_mode=WAL`, `synchronous=NORMAL`, **plus `busy_timeout=5000` and `foreign_keys=ON`** (gaps in brain store). `transaction()` context manager (`BEGIN IMMEDIATE`/`COMMIT`/`ROLLBACK`, same as `BrainStore.sync`). `backup()` via `VACUUM INTO` (copy of `BrainStore.backup`, store.py:484).
+- `migrations.py` — **real versioned migrations** (brain store only has an unused `SCHEMA_VERSION`): `schema_migrations(store, version, applied_at)`; each store module registers an ordered list of SQL steps; applied at open, idempotent.
+- `importer.py` — generic one-time JSON → SQLite import per store: runs only when the store's tables are empty and `meta.<store>_imported` is unset (same guard as `KnowledgeGraph._load`, knowledge_graph.py:176-189), single transaction, records `imported_from/imported_at`, then **verifies** (row counts + per-record content hash vs source JSON; brain migration had no verification). Failure → rollback transaction, log loudly, keep using JSON.
+- `cli.py` — `python -m backend.db.cli status | import <store> [--dry-run] | verify <store> | backup | export <store>` (export writes the JSON format back → rollback path). Pattern from `backend/brain/cli.py`.
+- Config (`config.yaml`):
+  ```yaml
+  storage:
+    db_path: mayday.db
+    backends: {conversations: json, operations: json, research: json, projects: json, planner: json, state: json}
+  ```
+  Flip one store to `sqlite` per phase after it is verified.
+
+Per-store pattern: keep the existing class and its public methods; move the current JSON code behind a `_JsonBackend`, add a `_SqliteBackend` with the same internal interface, and pick one in `__init__` from config. Callers do not change.
+
+FTS: use **external-content FTS5 tables kept in sync by triggers** (brain syncs FTS by hand — error-prone for row stores), tokenizer `porter unicode61`, ranked with `bm25()`, snippets with `snippet()`.
+
+### Phases (one store per phase, each ends switched to `sqlite` and verified)
+
+#### Phase 0 — Foundation
+`backend/db/{database,migrations,importer,cli}.py`, config section, test isolation: extend the autouse fixture in `backend/conftest.py` to point `storage.db_path` at `tmp_path` and reset the `Database` singleton; add `mayday.db` to the `_live_graph_untouched` digest guard (conftest.py:86-92). Add `mayday.db*` to `.gitignore`. Benchmark script `backend/db/bench.py` that records the **before** numbers (add_message latency, conversation search, unified search, backend start-up time, research write).
+
+#### Phase 1 — Conversations (biggest win) · `backend/core/data_store.py`
+Tables: `conversations(id PK, day, title, created_at, updated_at, important, project_id, meta JSON)` with index on `(day)`, `(updated_at)`; `messages(id INTEGER PK, conversation_id FK, seq, role, content, tool_calls JSON, tool_call_id, name, extra JSON, created_at)` with index `(conversation_id, seq)`; `messages_fts` (content of user/assistant messages, triggers).
+- `add_message` → one `INSERT` (+ `updated_at` update) instead of two whole-file rewrites.
+- `get_recent_messages` → `ORDER BY seq DESC LIMIT n` (keep the OpenUI/`ui` stripping logic exactly as today).
+- `list_conversations(date=)`, `get_conversation`, `delete_conversation` (CASCADE), `set_conversation_important` → SQL.
+- `_ensure_conv_text_index` / `_conv_text_idx` replaced by FTS; `backend/api/search.py:41-61` uses an FTS query with `snippet()` instead of loading every matching conversation.
+- Callers that read the conversation files directly (person_links backfill in `backend/memory/person_links.py`, `get_conversations` tool, conversation index lookups) go through `DataStore` methods — check each with grep for `conversations/` and `_conv_idx`.
+- Drop the dead `data.json` todo/event NgramIndex + `SearchTrie` build in `_load` (todos/events are planner adapters now).
+
+#### Phase 2 — Operation log · `backend/core/operation_log.py`
+Table `operations(id PK, ts, action, entity_type, entity_id, source, summary, data JSON)` with indexes `(ts)`, `(action, ts)`, `(entity_type, ts)` + `operations_fts`. Keep the background flusher, but it batch-inserts in one transaction. `query()` becomes SQL (date range / action / type filters + FTS for `query=`), so start-up no longer loads 15k ops and the `_text_idx`/`_by_*` memory indexes are removed. `query_operations` tool and dashboard RecentActivity unchanged.
+
+#### Phase 3 — Research · `backend/core/research_store.py`, `research_index.py`, `research_autopilot.py`
+`research_evidence.py` mutates a whole record dict, so do **not** normalise every field. Store one row per topic: `research_topics(id PK, topic UNIQUE, slug, type, status, updated_at, doc JSON)` → a write rewrites only that topic (KBs, not 2.9 MB); `batch()` maps to one transaction. Derived search table `research_search(topic_id, kind, item_id, text)` + FTS, refreshed for the **changed topic only** on save — replaces the 10-second full rebuild in `ResearchIndex`, keeping its ranking rules (answer > finding > claim, unsupported claims never indexed, 60 % word rule) as a post-filter. `research_state.json` (autopilot) → `kv` table (phase 5). Source snapshots stay as files under `topics/`. Keep the rolling `.bak` behaviour by using `Database.backup()` instead of copying research.json.
+
+#### Phase 4 — Projects + Planner · `backend/core/project_store.py`, `backend/core/planner_store.py`
+Same "row per record + indexed columns + JSON doc" shape:
+- `projects(id PK, name, slug, status, updated_at, doc JSON)`; token usage / checkpoints / process register become single-row updates. `task_events.log` stays (it is the corruption-recovery log).
+- `planner_items(id PK, kind, status, list, due, start, end, priority, updated_at, doc JSON)` with indexes on `(status, due)` and `(start)`; `planner_people(id PK, name, doc JSON)`; **`planner_fired(key PK, fired_at)`** so `mark_fired` is one INSERT. The planner keeps its in-memory dict cache (only 13 items, hot path for the scheduler) — the DB replaces the file write, not the reads. Its NgramIndex search → FTS.
+- `/api/search/prefix` (linear startswith scan, `backend/api/search.py:144-158`) → indexed `LIKE 'q%'` on title.
+
+#### Phase 5 — Small state · one `kv(namespace, key, value JSON, updated_at)` table + 2 small tables
+`gmail_store`, `approval_gate`, `planner_digest` state, `research_autopilot` state, `trend_monitor`, `phf` habitus → `kv` with an in-process cache (fixes the read-file-per-call in `approval_gate.is_gated` and gmail_store). `music_plays(id, track, artist, played_at, meta JSON)` (one INSERT per play; `top_played`/`recent` become SQL). Screenshots index, component store, PDF index, visual-test baselines → small tables (`screenshots`, `components`, `pdf_docs` + FTS over the extracted text from `_meta.json`, replacing the PDF NgramIndex). `phf practices.jsonl` stays append-only (already efficient).
+
+#### Phase 6 — Retrieval quality
+- Unified search (`backend/api/search.py`): every store now answers with FTS bm25 scores + snippets; merge with reciprocal-rank fusion — reuse `_rrf(k=60)` from `backend/brain/context.py:213`.
+- Optional semantic recall: generalise `Embedder` in `backend/brain/context.py:55-176` (hard-coded `item_kind='node'`) to take an item kind + text source, and store vectors in a `mayday.db` `embeddings` table of the same shape (`item_kind, item_id, model, dim, vec BLOB, text_hash`). Embed conversation turns (user + assistant pair) and verified research claims; re-embed only on `text_hash` change; config flag, off in tests (as `use_embeddings: False` today).
+- Measure with the existing harnesses: `python -m backend.brain_eval.run` and `python -m backend.research_eval.run --suite smoke` must not regress; add a small search gold set (query → expected conversation/research/op ids) to report recall@5 before/after.
+
+#### Phase 7 — Clean-up (after ~1 week on sqlite with no rollbacks)
+Move superseded JSON files into `backups/json-pre-sqlite-<date>/` (already gitignored), plus the old `memory_graph.pre-cleanup-*.json` files. Remove `_JsonBackend` code paths only when the user OKs it; document in `docs/adr.md` (ADR-18) and `docs/storage.md`; update CLAUDE.md "Data" row.
+
+### Critical files
+- New: `backend/db/database.py`, `migrations.py`, `importer.py`, `cli.py`, `bench.py`, `backend/test_db_*.py`
+- Modified: `backend/core/data_store.py`, `operation_log.py`, `research_store.py`, `research_index.py`, `research_autopilot.py`, `project_store.py`, `planner_store.py`, `gmail_store.py`, `approval_gate.py`, `music_history.py`, `component_store.py`, `pdf_store.py`, `backend/api/screenshots.py`, `backend/api/search.py`, `backend/conftest.py`, `config.yaml`, `.gitignore`
+- Reused: `BrainStore` connection/backup/sync patterns (`backend/brain/store.py`), `_rrf` + `Embedder` (`backend/brain/context.py`), import-once guard (`backend/memory/knowledge_graph.py:176-189`), CLI shape (`backend/brain/cli.py`)
+
+### Verification (every phase)
+1. **Unit tests** per store, run against both backends (parametrised `json`/`sqlite`) so behaviour is identical: create/read/update/delete, search results, ordering, recent-messages stripping, concurrency (threads writing at once), import idempotency (run twice → same rows), verify detects a tampered row, export → re-import round trip.
+2. **Full suite**: `python -m pytest backend -q` stays green; the live-data guard confirms tests never touch the real `mayday.db`, `brain.db` or JSON.
+3. **Real-data dry run**: `python -m backend.db.cli import <store> --dry-run` on a copy, then `verify <store>` → counts and hashes match the JSON.
+4. **Benchmarks**: `python -m backend.db.bench` before vs after (targets: `add_message` < 5 ms, conversation search < 20 ms, backend start-up faster, research write < 20 ms).
+5. **Live check**: restart the dev backend manually on 8772 (uvicorn `--reload` does not restart the worker), then send chat messages, reload the page (history restored), Ctrl+K search, run a quick research, complete a planner item, fire a reminder; check the Dashboard RecentActivity.
+6. **Rollback drill** once per store: set the backend back to `json`, restart, confirm the app works from the untouched JSON (note: writes made while on sqlite are only in the DB — `cli export <store>` first if they must be kept).
+
+
+---
+
+C:\Users\hp\Projects\Mayday\plan.md
+
+
+> **Status, reviewed Nov 25 against the code.** Only one slice of V4 is built (follow-up conversations, see "Built since this plan was written"). The phases below are still plan. Legend: ✅ built · 🟡 partly built · ⬜ not started.
+>
+> | Phase | Status | What the code has today |
+> |---|---|---|
+> | A0 Measure first | ✅ | Built Nov 25 and 27: worker-call ceiling (`brain/budget.py`), `GET /api/brain/proactive/health` (`brain/proactive_health.py`, 13 metrics incl. repeat mistakes and a stored-data privacy scan), Brain → Health tab (`HealthView.tsx`), proactive eval suite + history replay (`brain_eval/proactive_eval.py`, `suites/proactive.yaml`), a nightly policy check in its own process (`brain_eval/nightly.py`, `GET /api/brain/proactive/eval`, config `brain.proactive.nightly_eval`), and the Sunday evening digest section "How Mayday did this week" (`proactive_health.weekly_lines`). Also built Nov 27 from the ignored-suggestions diagnosis: seen receipts (`suggestions.seen_at`, outcome `unseen`), no toast while no window is open (`proactive.ui_presence_s`), one dedupe key per goal with `max_declines`. |
+> | A1 Browser + clipboard | ⬜ | No `extensions/`, `page_kind.py`, or `page_view` / `clipboard` signal kinds. |
+> | A1b Watch everything | 🟡 | Slices 1-3 built Nov 27-28 (rules only, no model, body not stored): event log `watch_events` (`brain/watch/inbox.py`; decisions ignored / suggested / held / handled), mail understanding incl. a stdlib .ics reader, .ics ATTACHMENTS, receipt amounts / travel dates / delivery dates (`watch/email_understand.py`, `pipeline.with_ics_attachments`), deciders with the Planner conflict check (`watch/deciders.py`: invite / time proposal / update / cancel / request-or-deadline / receipt / travel / delivery), Gmail poller hook, candidates can carry an explicit `compartment`, **non-mail watchers** (`watch/notes.py` `note()`: Telegram messages by length only, research runs, dev-server restarts / give-ups, commute nudges, Planner alerts, the follow-up scan's ended events), watch log in Brain → Thoughts, switches `brain.watch.enabled / email / others`. Not built: **reply drafts (design written, awaiting approval: `docs/a1b-reply-drafts-design.md`)**, model classification of mail the rules can't place, a desktop watcher, and replacing the follow-up scan's own code path with the watcher (it only logs to it). |
+> | A2 Goal inference | ⬜ | No `episodes_now.py`, no `goal_assist` generator. |
+> | A3 Value-vs-annoyance | ⬜ | No `type_ctx_stats`. `evaluate()` still uses fixed value and per-type `type_stats`. |
+> | A4 Three tiers | 🟡 | Built Nov 28: quiet surfaces. A candidate can carry `surface: toast / chip / tray`; chips and tray drafts never pop up, skip the timing and budget gates (still pass compartments, worth-showing and learned receptivity), and are excluded from the budget and deep-focus health numbers. API `GET /api/brain/chips`, `GET /api/brain/tray`, `POST /api/brain/suggestions/{id}/edit` (Edit then approve, recorded as `edited`); UI `ChipsBar.tsx` (above the chat box and on the Dashboard), `ReadyTray.tsx` (Approve / Edit / Discard), hook `useSurface.ts`. Mail watchers use them (free invite and email request = tray, cancel/update = chip, clash = toast). New action `planner_add_reminder`. The Planner nudge draft now goes through the ledger (`_auto_draft_nudge` -> `planner_nudge_draft`, silent_prep, with Undo). Per-action Undo existed already. Built Dec 3: `focus_mode_on` + `open_prep` (command queue polled by the sensor agent, `backend/brain/commands.py`), the Planner conflict badge, and `planner_add_reminder` chips from mail. Not built: Windows Focus Assist, a generator that proposes focus mode / open prep, and only the mail watchers use chips/tray so far. |
+> | A5 Adaptive feedback | 🟡 | "Not now" is recorded as `later` but never re-queued; no timing calibration or context stats. Built for follow-ups only: an ignored opener is re-asked once at 09:00 next day, and a topic the user keeps dropping is muted. |
+> | A6 Guardrails | 🟡 | Built Nov 27: privacy compartments (OFF by default, `brain.compartments.enabled`; rules, gate G0, count-only digest, cloud guard in `budget.worker`, chat-context filter, Privacy tab, backfill; design `docs/a6-compartments-design.md`), "Why?" with evidence chips and a plain-language gate summary (`brain/why.py`, `GET /api/brain/why/{id}`, `WhyPanel.tsx`), and "Undo everything today" (`proactive.undo_today`, `POST /api/brain/actions/undo-today`). Still missing: the Telegram away channel. |
+> | A7 Rollout | ⬜ | No `brain.proactive.v4.*` flags. (Follow-ups have their own `brain.followups.enabled` kill switch.) |
+>
+> **Two corrections from this review:** (1) A0's health endpoint must not reuse `/api/brain/health`, which already serves the memory-tier view. (2) The original order A1 → A6 ingests browser pages (including health sites) before privacy compartments exist; compartments now come first. See "Recommended order for what's left".
+
+### Context
+Brain V3 (P8–P14) already gives Mayday a proactive core: a desktop sensor (app category, idle, switches), a signal bus, focus/idle timing, a 72 h friction simulator, prep packs, latent goals, a 4-gate decision (`backend/brain/proactive.py` `submit()`/`evaluate()`), a dial + daily budget + quiet hours, toasts with Do it / Not now / Less of this / Why?, an action registry with undo, and earned autonomy after 5 clean accepts.
+
+Against the user's target design (context ingestion → intent prediction & value-vs-annoyance scoring → 3 tiers → adaptive feedback → guardrails) the gaps are:
+1. **Context is thin** — no browser page or clipboard; titles are thrown away.
+1b. **Inbound events are not understood** — every new email only fires a "New Email" toast + urgency score (`backend/core/scheduler.py:282-317`); invites, time proposals, requests, receipts and cancellations are never read or checked against the Planner. Same for Telegram messages, research/build results, dev-server failures.
+2. **No "what are you doing right now" goal inference** — `intents.infer` is a coarse 48 h LLM summary.
+3. **Value is hard-coded per generator**; no interruption-cost model; acceptance stats are per type only, not per context.
+4. **Only one surface (toast)** — no silent ambient chips, no "ready for you" drafts tray with edit; autonomy limited to moving Planner blocks.
+5. **Feedback**: "Not now" never re-queues; no timing calibration; implicit signals unused for scoring.
+6. **Guardrails**: why is shown but not the evidence/gate trace; Planner follow-up auto-drafts bypass the ledger (not undoable); **no privacy compartments**; suggestions never reach Telegram when away.
+7. **No measurement** — the P15 proactive eval / health dashboard is unbuilt, so the upgrade can't be proven.
+
+*Status of these gaps on Nov 25:* 1, 1b, 2, 3, 7 are open. Gap 4 is half-changed (a fourth surface exists, the on-visit opener, but there are still no chips or tray). Gap 5 is open in general; only follow-ups got a re-ask and a per-topic mute. Gap 6: the ledger bypass by Planner follow-up drafts is still open (`draft_nudge(automatic=True)` writes only the operation log), compartments are unbuilt, and suggestions still never reach Telegram.
+
+**User decisions (Nov 23):**
+- **Watch everything Mayday already has access to** (both Gmail accounts, Planner, Telegram, research runs, builds/dev servers, commute/weather) and make a decision on each event — e.g. a Gmail invite for 3 pm that clashes with another meeting must be caught and resolved.
+- Email understanding may use the **cloud worker model** when rules aren't enough (redacted, size-limited).
+- Context Mayday may read: **active app + idle (as today), browser page URL + title, clipboard**. **No screen OCR.**
+- Level 3 autonomy (earned, always undoable) allowed for: **focus/notifications, opening prep material, Planner changes**. Everything that leaves the PC (email, messages, bookings, payments) stays **draft-only — never automatic** (extends `NEVER_AUTONOMOUS`).
+
+Principle kept from V3: *think a lot, speak rarely, learn from every reaction.*
+
+---
+
+### How it will feel — user examples
+
+| # | What the user does | What Mayday notices | What happens (tier) |
+|---|---|---|---|
+| 1 | Opens an IndiGo flight confirmation in Chrome | `page_view` kind=`travel_booking`, flight 6E-512, 14 Dec 07:10 | **L2 draft** in the "Ready for you" tray: Planner event "Flight 6E-512 MAA→DEL 07:10", leave-home reminder at 04:50 (live traffic from home), packing checklist. One click Approve / Edit / Discard. Chip on the dashboard: "Trip to Delhi 14 Dec — 3 things ready". |
+| 2 | Looks at 3 Italian restaurant pages in 10 min | Short-horizon goal **"planning a dinner"** (pattern: ≥3 pages same kind) | **L1 chip** beside chat input: "Compare these 3?" → OpenUI comparison card (rating, distance from home, price). If Friday 8 pm is free and Priya was mentioned: "Draft a Fri 8 pm plan with Priya?" → **L2** Planner event + WhatsApp-style message draft. Booking is never done automatically. |
+| 3 | Meeting "Client review" in 15 min; deck not opened today | Prep pack exists, `transition` at end of focus, deck path known from event/project | **L3 (earned)**: 5 min before, Mayday opens the deck + brief and turns on Windows Focus Assist; toast "Opened your Client review deck and muted pop-ups until 11:00 — Undo". Before earned: **L2** toast "Open the deck now?". |
+| 4 | Copies `AWB 1234567890` | `clipboard` kind=`tracking_number` | **L1 chip**: "Track this parcel" / "Add to Waiting-on". Value kept in memory 30 min only, never stored raw. |
+| 5 | Copies a Python stack trace while in VS Code, in deep focus | `clipboard` kind=`error_trace` + app=code, focus=deep | **L1 chip only** (no toast during deep focus): "Look up this error". Ignoring it costs nothing; ignored chips slightly lower this type in this context. |
+| 6 | Arun emails your personal Gmail: "Can you join the vendor call Tue 3 pm?" (or sends a Google Calendar invite) | Gmail watcher reads the new mail → kind=`meeting_request`, time Tue 15:00–16:00, from known contact; Planner check → **clashes with "Client review" 14:30–15:30** | **Decision card (L2, framing)** within a minute: "Arun asked you to join the vendor call Tue 3 pm — it clashes with Client review (14:30–15:30). ① Suggest 4 pm instead (reply draft ready) ② Join, and move Client review to 11 am ③ Decline politely". Choice → Planner updated + reply draft; you send it with one click from Gmail (personal Gmail is read-only — Mayday never sends from it). No clash → chip "Added Tue 3 pm vendor call as tentative — RSVP in Gmail". |
+| 6b | A Telegram message from a friend: "dinner Saturday?" | Telegram watcher → `time_proposal` Sat evening; Planner free | **L1 chip**: "Saturday evening is free — add tentative dinner with Rahul?" |
+| 6c | A deep research run finishes / a dev server you started goes down / a newsletter arrives | Research / dev-monitor / Gmail watchers | Research: spoken/toast summary (exists). Dev server down while you're in code app: toast with "Restart" (L3 if earned). Newsletter/promo: **ignored silently**, only logged — counted in the daily "watched 63, acted on 4" line. |
+| 7 | A Swiggy/Amazon receipt arrives in the Mayday or personal inbox | `urgent_message`-style Gmail signal, kind=`receipt`, amount ₹1,240 | **L2 draft**: "Log ₹1,240 Amazon to *Expenses Nov* list?" (Planner task with amount tag). After 5 clean accepts → offer **L3**: "Log receipts automatically?" — then auto-created with Undo in the toast and Thoughts. |
+| 8 | Dismisses "Weekly review" nudges twice and clicks "Less of this" | Feedback on type `weekly_review` in context (Sunday evening, media app) | Threshold for that type **in that context** rises; next time it goes to the morning digest instead. If accepted quickly on Monday mornings, timing learner moves it there. |
+| 9 | Reads health pages (symptoms, pharmacy) | Compartment **health** (domain list + keywords at ingest) | Never used in work-context suggestions, never sent to Telegram or the email digest, never in prompts outside an explicit health chat. Settings shows "Health: local only". |
+| 10 | Mayday moved a time-block and the user dislikes it | Autonomous action in ledger | **Undo** from toast, Thoughts, or "Undo everything Mayday did today"; undo counts as strong negative feedback and resets earned autonomy for that action. |
+
+---
+
+### Built since this plan was written — follow-up conversations (Nov 24–25)
+
+A slice that the plan did not cover: after an event the user mentioned ends, Mayday opens the chat itself and asks how it went, reads each reply, and stops when the user loses interest. Example: "my exam starts today" → next visit "How did your physics exam go?". Code: `backend/brain/followups.py` (threads, stop rules, opener selection, Planner scan, learning), `backend/brain/followup_dialog.py` (ladder, reply reading, guidance), wiring in `backend/api/chat.py` (`_prepare_followup`, `_maybe_send_followup_opener`, WS message `followup_opener`), `frontend/src/hooks/useChat.ts`. Config `brain.followups`. Tests: `test_followups.py`, `test_followup_dialog.py`, `test_followup_chat.py`.
+
+How it relates to V4:
+- **A new surface, not a toast.** The opener is a real assistant message stored in a conversation, shown only in an empty chat on connect or tab focus, one per visit, never in quiet hours.
+- **It bypasses `proactive.submit()` on purpose.** A check-in is a conversation, so the 3-a-day budget, deep-focus deferral and toast thresholds don't fit. It still learns through `feedback.update_type` under type `followup:<topic>` and mutes a topic once `threshold_offset` reaches 0.3. **Decided (Nov 25):** keep openers outside the EV model and the toast budget. Their own limits stay as built: one opener per visit, `min_hours_between`, quiet hours, `max_questions`, a learned per-topic mute, and the `brain.followups.enabled` kill switch. A3 only has to *report* them: A0's proactive health view lists openers shown, answered, ignored and stopped, so annoyance is measured across both paths.
+- **First Planner watcher.** `scan_planner` reads Planner items that are the event itself (not prep tasks like "Study for exam") and creates a thread when the event has ended. When A1b lands this should become `watch/inbox.observe("planner", ...)` instead of a second code path.
+- **A5 in miniature:** ignored opener → re-asked once at 09:00 next day → then stopped for good.
+- **Side fixes:** `user_awareness.due_followups` repeated every turn because nothing recorded "asked" (now `mark_followup_asked`); the web chat can now take photos of a paper (`backend/core/vision.py`, `POST /api/documents/images`), which is user-initiated, not ambient context.
+
+### Recommended order for what's left
+
+The original order was A1 → A6 one at a time. Change it so safeguards land before the data that needs them:
+
+1. **A0** measure first, on a new route (`/api/brain/proactive/health`), plus the worker-call ceiling.
+2. **A6 compartments + evidence filter** (`compartments.py`, enforced in `evaluate()` and prompt building). Both A1 (health and finance pages) and A1b (health and finance mail "rules only") depend on it.
+3. **A1b Gmail understanding + conflict check** (example 6 is the highest-value scenario and needs no browser extension), absorbing `scan_planner` as its Planner source.
+4. **A4 chips + tray** (L1 and L2 surfaces), then route `_auto_draft_nudge` through `submit()`.
+5. **A3 + A5** value-vs-annoyance and timing, once there are enough outcomes in the ledger to learn from.
+6. **A1 browser + clipboard, then A2 goals**: the largest build and the biggest privacy surface, so last.
+7. **A7** flags and docs throughout; update `docs/brain.md`, `BrainV3.md` and CLAUDE.md when each phase ships.
+
+### Phases
+
+#### A0 — Measure first (build P15 core) · `backend/brain_eval/`, `backend/api/brain.py`
+**Status: ✅ built (Nov 25 and 27).**
+- **Done:**
+  - `brain/budget.py`: all background worker calls (capture, lessons, intents, prep, curiosity, routines, follow-ups; nightly reflection counted but never blocked) go through `budget.worker(purpose)`. The ceiling is `brain.proactive.worker_calls_per_day` (250; 0 = unlimited). Over the ceiling a call raises and callers use their existing no-model fallback. A test fails if a new call site bypasses it.
+  - `brain/proactive_health.py` + `GET /api/brain/proactive/health?days=`: acceptance, annoyance, deep-focus pop-ups, busiest day vs dial budget, autonomous undone, valid why, prep opened before the event, frictions found early, state corrections, follow-up openers, worker calls. Each has its target and `ok` (null when under 5 judged items).
+  - `brain_eval/proactive_eval.py` + `suites/proactive.yaml` (28 hand-labelled cases replayed through the real `evaluate()`; `python -m backend.brain_eval.run --suite proactive [--history]`). `--history` replays your real past suggestions through today's policy. Tests prove the harness fails when the policy is deliberately broken.
+- **Baseline recorded Nov 25** (read-only snapshot of the live `brain.db`, last 30 days): labelled suite 28/28, unsupported autonomy 0. Real history: 12 suggestions shown, 10 judged, **all 10 ignored** (all type `intent_prereqs`, dial `eager`), so acceptance 0% and annoyance 100%. Caution: "ignored" means no reaction before expiry, which also happens when the toast was never seen, and n is tiny. Treat it as a reason to look at why, not as proof the suggestions were bad. Prep packs, frictions, autonomy and follow-ups have no data yet.
+- **Built Nov 27:** the Brain → Health view, the nightly eval run, the weekly digest section, the repeat-mistake metric and a stored-data privacy scan (prompts are not stored, so for them the guarantee stays the privacy tests). **Status:** A0 is done; compartments (A6) followed it.
+
+Original spec: build the P15 pieces already specified at `plan.md:6448`: proactive eval suite from real `candidates`/`suggestions`/`actions` history (should-speak P/R/F1, mode accuracy, valid-why %, unsupported autonomy = 0) and the Health metrics (new route `GET /api/brain/proactive/health`; the existing `GET /api/brain/health` is already the V3 P9 memory-tier view, so don't reuse that path; plus Brain → Health view), plus follow-up opener counts (shown / answered / ignored / stopped, from the `followups` table) so annoyance covers both delivery paths, plus the **worker-call daily ceiling** (`brain.proactive.worker_calls_per_day`). Record the baseline before A1.
+
+#### A1 — Context ingestion: browser + clipboard · new signal kinds
+**Status: 🟡 built Dec 4, off by default (extension not yet run in a real browser; no Settings UI, config toggles only).** Do after compartments (A6) so health and finance pages are classified before anything is stored.
+
+- **Browser extension** (Chrome/Edge MV3, `extensions/mayday-browser/`): on tab activate/complete sends `{url, title, ts}` to `POST /api/brain/signals` with the existing sensor token (`backend/api/brain.py:216`, `hmac.compare_digest`). Local-only (localhost); incognito never sent; per-site blocklist in settings.
+- **Page classifier** `backend/brain/page_kind.py` (deterministic rules first, no LLM): domain + title patterns → kind (`travel_booking`, `receipt`, `restaurant`, `shopping`, `code_review`, `docs`, `video`, `health`, `finance`, `news`, `other`) + extracted entities (flight no., date, amount, order id). Stored signal = `{domain, kind, entities, compartment}`; **full URL/title kept only in working memory (TTL 2 h)**, not in `signals`.
+- **Clipboard** in `backend/brain/sensor_agent.py`: on change, classify locally by regex (`tracking_number`, `address`, `phone`, `email`, `url`, `error_trace`, `date_time`, `amount`, `code`, `text`) → send kind + short value; value kept in working memory 30 min, never persisted; passwords/OTP-looking strings dropped.
+- Extend `signals.KINDS` (`backend/brain/signals.py:34`) with `page_view`, `clipboard`; extend `sanitize()` to allow the new safe fields and populate the unused `sensitivity`/compartment column.
+- Toggles per source in Settings (Brain tab → "What Mayday can see").
+
+#### A1b — Watch everything Mayday touches → one decision pipeline · `backend/brain/watch/`
+**Status: ⬜ not started** (one Planner source already exists outside this design: `followups.scan_planner`, to be folded in as the `planner` watcher). Needs compartments (A6) first: health and finance mail is "rules only".
+
+Every event that reaches Mayday is understood and gets an explicit decision (most decisions are "ignore"), instead of a raw "New Email" toast.
+- **Event inbox** `watch/inbox.py`: `observe(source, kind, payload, compartment)` → row in a new brain.db `watch_events` table (id, source, kind, entities JSON, decision, reason, candidate_id, ts). Payload text is used for understanding and then dropped (only entities + one-line summary kept).
+- **Watchers (sources):**
+  - **Gmail, both accounts** — hook into `Scheduler._notify_gmail_message` (`backend/core/scheduler.py:282`): fetch `format=full` for new mail, then `watch/email_understand.py`:
+    1. parse `text/calendar` parts / `.ics` attachments (Google/Outlook invites: start, end, organizer, attendees, METHOD=REQUEST/CANCEL/UPDATE) with the `icalendar` package;
+    2. rules for time proposals in text ("tomorrow 3 pm", "Tue 15:00", "next week Monday") reusing the Planner NL parser `backend/core/planner_parse.py`;
+    3. kind classification: `meeting_invite | meeting_update | meeting_cancel | time_proposal | request_for_action | deadline | receipt | travel | delivery | personal | newsletter | promo | notification`; LLM only for mail that rules can't classify and that isn't newsletter/promo, using the **cloud worker model** (user decision Nov 23; same OpenRouter worker as research) — send subject + plain-text body trimmed to ~2k chars, with `memory/sensitivity.redact` applied (card numbers, OTPs, long digit strings masked); mail tagged health/finance compartment is classified by rules only; counted in the worker-call ceiling;
+    4. the existing urgency score (`backend/brain/timing.py` `urgency`) stays.
+  - **Planner** (item changes, due/overdue), **Telegram inbound** (`backend/telegram/`), **research runs** (`research_autopilot.on_run_finished`), **project builds / dev monitor** (`backend/core/dev_monitor.py`), **commute/weather** (scheduler), **desktop/browser/clipboard** (A1). Each calls `observe()`.
+- **Deciders** `watch/deciders.py` (deterministic first): per kind, produce zero or more candidates for `proactive.submit()`:
+  - `meeting_invite` / `time_proposal` → **conflict check** against Planner (`friction` overlap logic + travel time from `maps_service` when a place is given) →
+    - no clash: chip "Add as tentative?" (L1), or auto-add tentative event if the user has earned L3 for `planner_add_tentative`;
+    - clash: **framing card** with 2–3 options (propose another free slot found by `planner_autoplan`, move the other item, decline) + reply draft per option;
+  - `meeting_update/cancel` → update/remove the matching tentative Planner event (L3 allowed — own Planner item, undoable);
+  - `request_for_action` / `deadline` → draft Planner task with due date (L2);
+  - `receipt` → expense task draft (L2, example 7); `travel` → trip draft (example 1); `delivery` → Waiting-on item;
+  - `newsletter` / `promo` / `notification` → ignore (logged only).
+- **Replies:** the Mayday mailbox can create Gmail drafts (`gmail_service` draft); the **personal mailbox is read-only**, so for personal mail Mayday shows the reply text with "Copy" + "Open in Gmail" (thread link). Sending is never automatic.
+- **Watch log** (Brain → Thoughts → "What I watched"): every event, the decision and the one-line reason; daily line "Watched 63 · acted on 4 · ignored 59". Replaces the generic "New Email" toast (kept only for urgent mail).
+
+#### A2 — Short-horizon goal inference · `backend/brain/episodes_now.py`
+**Status: 🟡 built Dec 4 (rules only, no model confirmation; chips / tray drafts via the `goal_assist` generator).** Depends on A1 for `page_view` / `clipboard` input.
+
+- Sliding window (20–60 min) over `page_view`, `clipboard`, app category, chat and Planner signals → **activity episode**.
+- Goal patterns (rules, cheap): ≥3 same-kind pages → "comparing/planning X" (dinner, purchase, trip); booking page → "trip"; error trace + code app → "debugging"; receipt → "expense". Each yields `{goal, confidence, evidence_ids, expires_at}`.
+- LLM confirmation only when a pattern fires and the budget allows (worker client, counted in the A0 ceiling). Feeds `intents` as short-lived goals; new generator `goal_assist` in `backend/brain/generators.py` produces candidates per goal (compare card, plan draft, look-up chip).
+
+#### A3 — Value-vs-annoyance scoring · `backend/brain/proactive.py` (`evaluate`)
+**Status: ⬜ not started.** Needs enough ledger history to learn from, so after A0 and A4. Follow-up openers stay outside the EV model (decided, see "Built since"); A3 does not score them.
+
+- Replace fixed value with **expected net value per channel**:
+  `EV(channel) = P(accept | type, context) × value(type, goal_conf, urgency) − interrupt_cost(channel, state)`
+  - `P(accept|…)`: context-conditioned Beta stats keyed by type × hour-bucket × activity category × focus state (new `type_ctx_stats` table; back-off to per-type `type_stats` when sparse).
+  - `interrupt_cost`: chip ≈ 0, tray ≈ 0.05, toast 0.2 (+0.3 in deep focus, +0.2 at high load), voice 0.5.
+- Choose the **cheapest channel with EV > 0**; keep existing hard rules (quiet hours, budget, urgent cap, NEVER_AUTONOMOUS). Store the full gate trace (already in `candidates.gates`).
+
+#### A4 — Three tiers as real surfaces
+**Status: 🟡 partly.** Built: per-action Undo (Toast and Thoughts, 7-day window) and the on-visit chat opener (a separate surface, see "Built since"). Not built: L1 chips, L2 tray, the three new actions, routing `_auto_draft_nudge` through the ledger.
+
+- **L1 Ambient chips** — new `GET /api/brain/chips` (current, short-lived chips); frontend `components/brain/ChipsBar.tsx` shown above the chat input and as a "Mayday noticed" strip on the Dashboard; conflict badge on Planner items. Chips never pop up, expire silently, don't use the daily budget; click = accept, ✕ = dismiss, ignored = weak signal.
+- **L2 Ready-for-you tray** — pre-computed drafts (Planner items, Gmail drafts, prep briefs, comparison cards) rendered as OpenUI cards in a tray (Dashboard + chat side panel) with **Approve / Edit / Discard**; Edit opens the Planner drawer or draft editor and records `edited` with the diff (feeds `prefs_calibrated`).
+- **L3 Autonomous (earned)** — add to `ACTIONS` (`proactive.py:170`) with undo:
+  - `focus_mode_on` (mute Mayday toasts for N min + Windows Focus Assist via the sensor agent),
+  - `open_prep` (sensor agent opens the prep pack / deck file / URL; undo = close is not possible, so it is classified reversible-harmless and logged),
+  - `planner_create_task`, `planner_add_reminder`, `planner_move_own_block` (exists).
+  - Email/message/booking/payment stay in `NEVER_AUTONOMOUS` (drafts only).
+- Route `scheduler._auto_draft_nudge` (Planner follow-ups) through `proactive.submit` so it is ledgered, explainable and undoable. *(Still open Nov 25: `draft_nudge(automatic=True)` writes only the operation log. The `planner_nudge_draft` action already exists in `ACTIONS` and can be reused.)*
+
+#### A5 — Adaptive feedback & timing
+**Status: 🟡 partly, for follow-ups only.** Built there: an ignored opener is re-asked once at 09:00 next day then dropped, and `followup:<topic>` outcomes feed `feedback.update_type` with a learned mute. For everything else "Not now" is still only recorded (`later`), never re-queued, and there is no timing calibration or `type_ctx_stats`. Generalise the follow-up re-ask when building the items below.
+
+- Update `type_ctx_stats` from every outcome (accept fast / accept / edit / later / dismiss / less / ignored / undone — same weights as `feedback.update_type`).
+- **"Not now" re-queues** to the next transition (or user-picked time: 1 h / this evening / tomorrow).
+- **Timing calibration**: per type, learn the best slot (hour bucket × transition kind) from acceptance latency; deferred items wait for their best slot within their deadline.
+- **Implicit signals**: chip hovered vs ignored, toast visible-but-untouched time (`ui_visibility`), edits size → small score updates.
+- **Mode calibration**: deep focus → urgent only; open-ended activity (browsing, docs, idle-ish, Sunday) → allow `idea` / brainstorming suggestions (curiosity briefs, project ideas).
+
+#### A6 — Guardrails
+**Status: 🟡 partly.** Built: `GET /api/brain/why/{id}` (stored why + evidence), per-action Undo with a 7-day window. Not built: evidence chips and the gate summary, "Undo everything Mayday did today", compartments, the Telegram away channel. **Do compartments before A1 and A1b**, not last.
+
+- **Explainability**: every suggestion shows "Why?" = one-line why + evidence chips (e.g. "flight page 09:42", "Priya — friend", "Fri 8 pm free") + plain-language gate summary ("shown now because you just finished a focus block"). Endpoint `GET /api/brain/why/{id}` extended.
+- **Undo**: one-click Undo on every L3 toast; "Undo everything Mayday did today" in Thoughts; undo window shown on the toast.
+- **Privacy compartments** `backend/brain/compartments.py`: `work | personal | health | finance | family` assigned at ingest (domain map + keywords + Planner list/project). Rules matrix in config: which compartments may feed which suggestion types and which channels (health/finance: local UI only, never Telegram/email digest/voice in public; work suggestions never use health/family evidence). Enforced in `evaluate()` (evidence filter) and in prompt building (`memory/sensitivity.py`). Per-compartment pause + retention in Settings.
+- **Away channel**: Telegram push for suggestions (extend `backend/telegram/push.py`) only when locked/away and compartment allows; same buttons via inline keyboard.
+
+#### A7 — Rollout
+**Status: ⬜ not started.** Enable parts in the order given under "Recommended order for what's left" (A0 → compartments → A1b → A4 → A3/A5 → A1/A2), not A1 → A6.
+
+Feature flags per part (`brain.proactive.v4.{browser,clipboard,goals,ev_gate,chips,tray,autonomy_v4,compartments,telegram}`), default off; enable A1→A6 one at a time, re-run the A0 eval after each. Update `docs/brain.md`, `BrainV3.md` (as-built), CLAUDE.md.
+
+### Critical files
+- Modify: `backend/brain/proactive.py`, `generators.py`, `signals.py`, `sensor_agent.py`, `feedback.py`, `ledger.py`, `timing.py`, `intents.py`, `backend/api/brain.py`, `backend/core/scheduler.py`, `backend/telegram/push.py`, `frontend/src/components/ui/Toast.tsx`, `components/brain/ThoughtsView.tsx`, `services/brainSignals.ts`
+- New: `backend/brain/watch/` (`inbox.py`, `email_understand.py`, `deciders.py`), `frontend/src/components/brain/WatchLog.tsx`, `backend/brain/page_kind.py`, `episodes_now.py`, `compartments.py`, `extensions/mayday-browser/` (manifest, background.js), `frontend/src/components/brain/ChipsBar.tsx`, `ReadyTray.tsx`, `SeeSettings.tsx`, `backend/brain_eval/suites/proactive.yaml`
+- Already built (follow-ups, Nov 24–25): `backend/brain/followups.py`, `backend/brain/followup_dialog.py`, `backend/core/vision.py`, `backend/api/chat.py` (opener + reply reading), `frontend/src/hooks/useChat.ts` (opener trigger)
+- Reuse: `ledger.validate_why`, `feedback.update_type` weights, Thompson prior `acceptance_prior`, `ACTIONS`/`undo()`, `prep.run`, `friction.simulate`, `places.place_label`, OpenUI cards (`backend/core/openui_builder.py`), planner `delegate`/`create_item`, `planner_nudge.draft_nudge`
+
+### Verification
+1. **Unit tests** (hermetic, `backend/conftest.py` isolation): page classifier table tests (each kind + entities), clipboard classifier (incl. password/OTP drop), sanitize never stores raw URL/title/clipboard, goal patterns (3 restaurants → dinner), EV channel choice (deep focus → chip not toast), compartment matrix (health evidence blocked from work suggestion + Telegram), new actions + undo, "Not now" re-queue, follow-up drafts appear in ledger, NEVER_AUTONOMOUS still blocks send/book/pay.
+2. **Email understanding tests** with fixture emails (Google invite `.ics`, Outlook update/cancel, "can we meet Tue 3 pm" plain text, receipt, newsletter): kind, extracted time, clash detection against a seeded Planner, the 3 framing options, and no send ever called on the personal account.
+3. **Scenario tests** — one test per user example 1–10 above, driving signals through `POST /api/brain/signals` and asserting the tier/channel/outcome.
+4. **Eval**: `python -m backend.brain_eval.run --suite proactive` before (A0 baseline) and after each phase — should-speak precision up, annoyance down, unsupported autonomy 0.
+5. **Full suite**: `python -m pytest backend -q` green; `npm run build` in `frontend`.
+6. **Live** (restart backend manually — `--reload` doesn't restart the worker; rebuild frontend; reinstall sensor; load the unpacked extension): open a flight confirmation → tray draft; copy a tracking number → chip; meeting in 15 min → prep opens (after granting autonomy) and Undo works; check Brain → Health after a week (acceptance ≥ 40 %, annoyance ≤ 25 %, 0 non-urgent pop-ups in deep focus).
+
+
+---
+
+## Planner People: contact profiles in SQLite + follow-up by preferred channel — Plan (Dec 4)
+
+### Status — PLANNED (not built; written Dec 4 2026, implement later)
+
+## Context
+Planner people (`people.json`) only hold name, email, phone, relation, notes. The user wants a real profile per person (e.g. Praveen Balaji): phone, WhatsApp, email, Slack, other professional services, so a follow-up can use whichever channel is saved (email now; call, WhatsApp, Telegram later). Decisions: structured SQLite storage (not text, never prompt-injected), a flexible channel list, follow-ups produce drafts/links only (nothing auto-sent), light professional fields (company, role).
+
+### Token / privacy rule (explicit)
+Contacts are NEVER copied into the Brain graph, memory facts, `_personal_recall_section` (api/chat.py:239) or any prompt. The assistant reads them only by tool call (`plan_people show`, `plan_nudge`) when it needs to follow up. Existing graph person nodes (name only, via `_ensure_person_node`) are unchanged. Add `whatsapp`, `slack` to the sensitive-key list in `backend/brain/signals.py`.
+
+### Storage: `mayday.db` (new, people tables only; the wider JSON->SQLite move in plan.md stays separate)
+- New `backend/core/people_db.py`: sqlite3, WAL, one lock (same pattern as `backend/brain/store.py`).
+  - `people(id, name, company, role, relation, notes, created_at, updated_at, deleted_at)`
+  - `person_contacts(id, person_id, type, value, label, preferred, created_at)`; type in `email|phone|whatsapp|telegram|slack|linkedin|website|other`; unique (person_id, type, value); one `preferred` per person.
+- One-time import from `people.json` on first start: copy people, turn `email`/`phone` into contact rows, keep the original file renamed `people.json.migrated` as a backup. Ids are preserved so waiting-on items (which reference `person_id`) keep working.
+- `planner_store.py` person methods (`create_person`, `update_person`, `find_person`, `list_people`, `delete_person`, `delegate`) delegate to `people_db`; `find_person` keeps the same order (id, exact name/email, unique first name). Returned dicts still include `email` and `phone` (preferred/first of each type) plus `contacts`, `company`, `role`, so `reply_draft._known_addresses`, `brain/tools._email_for`, `prep.py`, `timing.py` keep working unchanged. `_ensure_person_node` and graph soft-delete stay.
+- Validation in `people_db`: type whitelist, email lowercased, phone/whatsapp digits normalized, dedupe, one preferred.
+
+### API and tools
+- `backend/api/planner.py`: extend `PersonIn` (contacts, company, role); `PUT /people/{id}` validated (no raw dict).
+- `backend/functions/planner_functions.py` `plan_people` + schema in `backend/assistant/planner_tools.py`: accept `contacts` and shortcuts `whatsapp`, `slack`, `telegram`; allow clearing; `show` prints every channel and the preferred one ("save Praveen Balaji's WhatsApp +91...").
+
+### Follow-up by channel (`backend/core/planner_nudge.py`)
+`draft_nudge(item_id, channel=None)`: given channel, else the person's preferred, else email. Reuse `compose_nudge` text.
+- email: existing Gmail draft (unchanged); whatsapp: `https://wa.me/<digits>?text=...` link (user opens it); telegram/slack: copy-ready text + handle; phone: `tel:` link + talking points; none saved: say which channel is missing.
+- Logged via existing `log_chase(item_id, channel, ...)`. Not built: real sending of WhatsApp/Telegram/Slack, placing calls.
+
+### Frontend
+- `frontend/src/types/planner.ts`: `Person`/`PersonDetail` get `contacts`, `company`, `role`.
+- `PeopleView.tsx`: profile card with company/role and a contacts editor (type dropdown, value, label, preferred star, remove); quick create form stays; tap links (`tel:`, `wa.me`, `mailto:`). `services/api.ts` and `hooks/usePlanner.ts` pass the new fields. Waiting-board follow-up shows the preferred-channel result.
+
+### Tests
+- New `backend/test_people_db.py`: import from an old `people.json` (ids kept, backup made, run twice is a no-op), normalize/dedupe, one preferred, find by first name, update re-derives email/phone, clear a channel.
+- `test_planner_store.py` / `test_planner_api.py` updated for the new store; nudge cases per channel (wa.me link, no channel, email unchanged); a test that `_personal_recall_section` output contains no contact values; re-run `test_reply_drafts.py`; full `pytest backend`.
+
+### Verification
+1. Back up `people.json`; run tests, then full suite.
+2. Dev backend 8772 + frontend: confirm existing people and their waiting-on items survive the import; add Praveen Balaji with email, WhatsApp, Slack, company; reload; confirm it persists.
+3. Chat: save a WhatsApp number, then chase a waiting item; confirm the wa.me link, and that an email-only person still gets a Gmail draft.
+4. Confirm via the prompt-building function that no contact value appears in model input.
+
+### Out of scope / risks
+- No auto-sending or calling. Production needs the Administrator restart (and its `people.json` is imported on first start, so back it up first). `mayday.db` here holds only people; the rest of the JSON->SQLite plan stays unbuilt.
+
+
+---
+
+## Food ordering via Swiggy / Zomato MCP — Plan (Dec 4)
+
+### Status — PLANNED (not built; written Dec 4 2026, implement later)
+
+## Context
+The user wants Mayday to order food through the Swiggy / Zomato MCP servers: learn the regular items they buy, notice when they are ordering from an unusual location and correct the saved delivery address, and put the order forward for confirmation. Decided: Mayday PREPARES and the user taps Confirm (nothing is placed without it); Swiggy first, Zomato second with the same connector. `food_order`, like `payment` and `booking`, stays on `NEVER_AUTONOMOUS` (`backend/brain/proactive.py:275`).
+
+### Facts found
+- Swiggy has an official remote MCP (Food server at mcp.swiggy.com/food: discovery, menu, order, tracking; docs list COD and a 1000 rupee cart cap). Zomato's server is https://mcp-server.zomato.com/mcp (listed by third-party directories; its own docs not confirmed). Both are remote HTTP servers, most likely OAuth/login based. Sources: https://mcp.swiggy.com/builders/docs/ , https://mcp.swiggy.com/builders/docs/build/recipes/order-food/ , https://mcpservers.org/servers/zomato-mcp
+- `MCPManager` (`backend/assistant/mcp_manager.py`) is stdio-only, no HTTP or OAuth. Cheapest bridge: run the remote server through `npx mcp-remote <url>` as a stdio server in `config.yaml` (`mcp.servers`), which handles the browser login. A native streamable-HTTP client stays a later option.
+- Tool names are not prefixed (collisions possible); lazy servers need static tool defs in two places (`api/chat.py` ~2280, `telegram/session.py` ~116), so register these servers eager.
+- Confirmation pattern to reuse: `backend/core/file_confirm.py` (`request`/`consume`, single-use, `#code`), used by `gmail_send` (`functions/gmail_functions.py:225`).
+- Location: `backend/brain/places.py` `known_places()` / `place_label()` give home, named place, `out` or `travelling` (needs `brain.sensors.location`, off by default). No delivery-address book exists. Mayday only sees lat/lon and labels.
+- Learning: `brain/routines.py` mines repeated tool sequences from `tool_log`; no order history table exists. Compartments (`brain/compartments.py`): amounts and bank words can push text into `finance` (local-only, no Telegram/cloud).
+- Telegram has no inline buttons or callback handler (`telegram/bot.py`, `push.py`).
+
+### Design
+1. **Connector**: add `swiggy` (and later `zomato`) under `mcp.servers` in `config.yaml` via `npx mcp-remote`, `lazy: false`, tools restricted to an allow-list (search, menu, cart, address, place order, track). Not enabled until the user logs in once. No credentials are stored in Mayday.
+2. **Order tools (wrapper over the MCP tools)** in new `backend/functions/food_functions.py`, registered in `function_registry.py`:
+   - `food_suggest()`: build the usual cart (see learning) for the current time/place.
+   - `food_place_order(cart, address, confirm=None)`: first call returns `needs_confirmation` with a card (restaurant, items, total, address, and `old -> new` address if it changed) via `file_confirm.request`; only a call with the matching `confirm` token reaches the MCP "place order" tool. Hard cap from config (`food.max_total`, default 1000), refuses new restaurants or items it was not shown, and never uses saved payment details it cannot see. The model cannot self-approve.
+3. **Order history + learning**:
+   - New `orders` table in `backend/brain/store.py`: `id, ts, service, restaurant, items(json), total, address_label, place_label, weekday, hour, source`. Written only after a confirmed successful order (and optionally from tracking/receipt emails later). Compartment forced to `personal` for the text sent to the model (totals kept local).
+   - New `backend/brain/food_habits.py`: from `orders` compute per (weekday/hour bucket, place_label) the usual restaurant + item set, with counts and confidence (reuse thresholds from `routines.py`: at least 3 orders on at least 2 days). `food_suggest` uses it; low confidence means it asks instead of guessing.
+   - Proactive generator `food_assist` in `brain/generators.py`: at the usual meal time, when the habit has high confidence and no order today, submit a chip/tray suggestion with `chat_prompt` ("Order your usual: ...?"), evidence `orders` rows, through the normal gates and quiet hours. Never an autonomous action.
+4. **Unusual location -> address correction**:
+   - New small saved-address book in brain.db (`addresses`: label, full address, lat/lng rounded, is_default). Seeded by the user once ("home = ...").
+   - If `place_label()` says `out`/`travelling` (or distance from the default address exceeds `food.unusual_km`), the confirm card shows the current address (reverse geocoded with the existing maps service, `core/maps_service.py`) as the proposed delivery address next to the saved one; the user picks one. It never silently changes the saved default; a new address is saved only after the user confirms it.
+   - If location sensing is off, it asks "deliver to <default>?" instead of guessing.
+5. **Confirm surface**: confirm card in chat (code-based, as Gmail) and in the tray via `proactive`; Telegram Approve/Edit buttons are an optional later step (needs a `CallbackQueryHandler`).
+6. **Safety**: `food_order` added to `NEVER_AUTONOMOUS`; autonomy stays off even after "earned" acceptances; daily order cap and spend cap in config `food:`; every order and cancellation logged in the operation log; dry-run mode that stops before the MCP place-order call.
+
+### Files
+`config.yaml` (food + mcp servers), `backend/functions/food_functions.py` (new), `backend/assistant/function_registry.py`, `backend/brain/store.py` (orders, addresses), `backend/brain/food_habits.py` (new), `backend/brain/generators.py`, `backend/brain/proactive.py` (NEVER_AUTONOMOUS), `backend/core/file_confirm.py` (reuse only), `backend/brain/places.py` (reuse), docs (`plan.md`, `docs/status-log.md`).
+
+### Tests
+- `test_food_orders.py`: place_order never calls the MCP stub without a valid single-use confirm; cap and new-item refusals; address change shown old->new and not persisted without confirm; habit builder (needs at least 3 orders on 2 days, weekday/hour/place split); generator quiet and explained; `food_order` rejected by `set_preauthorized`; full suite.
+
+### Verification
+1. Unit tests with a fake MCP; full `pytest backend`.
+2. Live with dry-run: log in to Swiggy once through the bridge, run `food_suggest`, see the card, confirm that nothing is ordered.
+3. One real small order on COD with the user present, then check the `orders` row, and a second order from a different place to see the address prompt.
+
+### Open items / risks
+- Swiggy's actual tool names, login flow and whether `mcp-remote` can complete it under the Windows service (session 0 cannot open a browser; login must happen from the user's session). Zomato's ordering tools are unconfirmed.
+- Real money, so no autonomous placement in this version; learning only needs repeated confirmed orders (several weeks of data).
+- Location sensing is off by default; address correction degrades to asking.

@@ -15,7 +15,13 @@ export interface ChatMessage {
   ui?: UiPayload
   /** Assistant text still arriving token by token (cleared by `final` / `done`). */
   streaming?: boolean
+  /** This message read mail (a gmail read tool): remote images in this conversation's cards stay off (FRD 13.6.4). */
+  mail?: boolean
 }
+
+const MAIL_READ_TOOLS = new Set(['gmail_list', 'gmail_read', 'gmail_search', 'gmail_thread'])
+/** True when mail text is in the conversation, so a card could carry an injected, data-leaking image URL. */
+export const hasMailText = (msgs: ChatMessage[]) => msgs.some(m => m.mail || (m.role === 'tool' && MAIL_READ_TOOLS.has(m.tool_name ?? '')))
 
 export interface PendingSkill {
   name: string
@@ -26,8 +32,9 @@ let msgId = 0
 const nextId = () => `msg-${++msgId}`
 
 /** Stored message → chat message. Tool results that carried an inline OpenUI card keep it. */
-function restoreMessage(m: { role: string; content: string }): ChatMessage {
-  const base: ChatMessage = { id: nextId(), role: m.role as ChatMessage['role'], content: m.content }
+function restoreMessage(m: { role: string; content: string; tool_calls?: { function?: { name?: string } }[] }): ChatMessage {
+  const mail = (m.tool_calls ?? []).some(tc => MAIL_READ_TOOLS.has(tc?.function?.name ?? ''))
+  const base: ChatMessage = { id: nextId(), role: m.role as ChatMessage['role'], content: m.content, ...(mail ? { mail } : {}) }
   if (m.role !== 'tool' || !m.content?.includes('"ui"')) return base
   try {
     const data = JSON.parse(m.content)
@@ -40,6 +47,8 @@ function restoreMessage(m: { role: string; content: string }): ChatMessage {
 
 export function useChat() {
   const [messages, setMessages] = useState<ChatMessage[]>([])
+  const messageCountRef = useRef(0) // read by the WebSocket callbacks, which don't re-bind per render
+  messageCountRef.current = messages.length
   const [connected, setConnected] = useState(false)
   const [streaming, setStreaming] = useState(false)
   const [toolCallCount, setToolCallCount] = useState(0)
@@ -195,12 +204,21 @@ export function useChat() {
         setConnected(true)
         setStreaming(false)
         currentAssistantId.current = null
+        // A due check-in opens an EMPTY chat. After a reconnect the server's conversation is empty
+        // even though one is on screen, so the client must not ask then.
+        if (messageCountRef.current === 0) ws.sendFollowupOpener()
       },
       onClose: () => setConnected(false),
     })
     ws.connect()
     wsRef.current = ws
+    // Coming back to the tab is a "visit" too.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && messageCountRef.current === 0) ws.sendFollowupOpener()
+    }
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
+      document.removeEventListener('visibilitychange', onVisible)
       ws.disconnect()
     }
   }, [handleServerMessage])

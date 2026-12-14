@@ -189,6 +189,22 @@ class AwarenessStore:
                 out.append(dict(props))
         return out
 
+    def mark_followup_asked(self, person: str) -> bool:
+        """The check-in was surfaced: don't surface it again until the cadence has passed
+        (due_followups compared next_ask_date but nothing ever moved it, so it repeated every turn)."""
+        with self._lock:
+            kg = get_graph()
+            node = kg.get_node_by_label(f"followup:{_norm(person)}")
+            if node is None:
+                return False
+            today = _today()
+            days = int(node["properties"].get("cadence_days") or self._followup_cadence_days)
+            node["properties"]["last_asked"] = today
+            node["properties"]["next_ask_date"] = _add_days(today, days)
+            kg._index_node(node)
+            kg._save()
+            return True
+
     def remove_followup(self, person: str) -> bool:
         with self._lock:
             node = get_graph().get_node_by_label(f"followup:{_norm(person)}")
