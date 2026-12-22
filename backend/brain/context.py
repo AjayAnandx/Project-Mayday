@@ -368,5 +368,11 @@ def now_block(message: str = "") -> str:
                 parts.append("You said you would: " + "; ".join(c["text"] for c in open_c[:3]))
     except Exception:
         pass
+    try:  # self-model: identity line always, the full cited self block on a self-question
+        from backend.brain.selfmodel.block import for_context
+        if (line := for_context(message)):
+            parts.append(line)
+    except Exception as e:
+        logger.debug("self block: %s", e)
     from backend.brain.compartments import chat_filter
     return chat_filter(redact("\n".join(parts)), message)

@@ -61,6 +61,11 @@ Moved out of CLAUDE.md. The live source of truth is `backend/api/` (FastAPI also
 | `GET` | `/api/music/releases` | Releases seen for watched artists (seed = existed at first scan, notified_at = card shown) |
 | `POST` | `/api/music/releases/scan` | Run a new-release scan now (first scan of an artist only seeds) |
 | `POST` | `/api/music/artists/{artist_id}/mute` | Stop watching an artist (`?muted=false` to undo) |
+| `GET` | `/api/brain/self/summary` | Self-model: the self block, per-tool reliability stats, `good_at`/`weak_at` facts, latest snapshot time |
+| `GET` | `/api/brain/self/events` | Self events (`?since=&kind=&limit=`, limit 1–500) |
+| `GET` | `/api/brain/self/episodes` | Daily self-episodes with cited highlights/struggles/learned (`?limit=30`) |
+| `GET` | `/api/brain/self/capabilities` | Capability manifest at `?at=` (or latest); 404 if none |
+| `GET` | `/api/brain/self/timeline` | Milestones, code changes, capability and model changes, oldest first (`?since=`) |
 
 ### WebSocket
 | Path | Description |

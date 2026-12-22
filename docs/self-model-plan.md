@@ -1,6 +1,6 @@
 # Mayday "Self" — an assistant that knows itself
 
-Status: proposed (2026-12-21). Research basis: `research/technical-agent-self-model-2026-12-21.md`.
+Status: implemented S1–S7 + L4 (2026-12-22), see `docs/brain.md` "Self-model". Proposed 2026-12-21. Research basis: `research/technical-agent-self-model-2026-12-21.md`.
 Long-term vision (levels 4–7): `docs/self-model-vision.md`.
 
 ## 1. What we are building (and what we are not)

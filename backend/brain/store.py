@@ -149,6 +149,17 @@ CREATE TABLE IF NOT EXISTS embeddings (
     dim INTEGER NOT NULL, vec BLOB NOT NULL, text_hash TEXT NOT NULL,
     PRIMARY KEY (item_kind, item_id, model)
 );
+
+CREATE TABLE IF NOT EXISTS self_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, kind TEXT NOT NULL,
+  summary TEXT NOT NULL, importance INTEGER NOT NULL DEFAULT 3, source TEXT NOT NULL,
+  tool TEXT, ok INTEGER, conversation_id TEXT, model TEXT, UNIQUE(source, kind));
+CREATE INDEX IF NOT EXISTS idx_self_events_ts ON self_events(ts);
+CREATE INDEX IF NOT EXISTS idx_self_events_tool ON self_events(tool, ts);
+CREATE TABLE IF NOT EXISTS capability_snapshots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, hash TEXT NOT NULL, manifest TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS self_block_versions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, text TEXT NOT NULL, evidence TEXT);
 """
 
 

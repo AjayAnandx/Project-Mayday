@@ -548,3 +548,14 @@ claude_code:            # Mayday supervises headless Claude Code runs (cc_task);
     owner: "maydayishereatwork-cloud"  # Mayday's GitHub username or org; empty = no pushing
     is_org: false       # true if owner is an organization
     # token: MAYDAY_GITHUB_TOKEN in .env (fine-grained, only Mayday's repos: Contents + Administration read/write)
+
+self_model:             # Mayday's evidence-backed record of itself (backend/brain/selfmodel/)
+  enabled: true         # false = no writes, no self block, no gate; self tools say "disabled"
+  min_calls: 10         # fewer calls than this -> "not enough data", never 0%
+  strong_rate: 0.95
+  weak_rate: 0.70
+  window_days: 30
+  gate_tools: [gmail_send, gmail_reply, delete_file, send_telegram]
+  gate_rate: 0.80       # gated tools below this success rate ask the user to confirm first
+  repo_path: "."
+  status_log: docs/status-log.md

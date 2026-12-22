@@ -6,11 +6,12 @@ import { NodeDetail } from './NodeDetail'
 import { LearnedFeed } from './LearnedFeed'
 import { ThoughtsView } from './ThoughtsView'
 import { HealthView } from './HealthView'
+import { SelfView } from './SelfView'
 import { PrivacyView } from './PrivacyView'
 import type { GraphNode, GraphData } from '../../types/graph'
 
 export function BrainPanel() {
-  const [view, setView] = useState<'graph' | 'learned' | 'thoughts' | 'health' | 'privacy'>('graph')
+  const [view, setView] = useState<'graph' | 'learned' | 'thoughts' | 'health' | 'self' | 'privacy'>('graph')
   const { graphData, loading, error, fetchGraph, searchGraph, fetchNode } = useGraph()
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedNode, setSelectedNode] = useState<{ node: GraphNode; subgraph: GraphData } | null>(null)
@@ -45,7 +46,7 @@ export function BrainPanel() {
           </div>
           <h2 className="text-xs sm:text-sm font-semibold text-text">Brain</h2>
           <div className="ml-2 flex items-center rounded-full bg-surface0 p-0.5" role="tablist">
-            {(['graph', 'learned', 'thoughts', 'health', 'privacy'] as const).map((v) => (
+            {(['graph', 'learned', 'thoughts', 'health', 'self', 'privacy'] as const).map((v) => (
               <button
                 key={v}
                 role="tab"
@@ -53,7 +54,7 @@ export function BrainPanel() {
                 onClick={() => setView(v)}
                 className={`px-3 py-1 text-xs rounded-full transition-colors ${view === v ? 'bg-surface1 text-text' : 'text-overlay1 hover:text-text'}`}
               >
-                {v === 'graph' ? 'Graph' : v === 'learned' ? 'Learned' : v === 'thoughts' ? 'Thoughts' : v === 'health' ? 'Health' : 'Privacy'}
+                {v === 'graph' ? 'Graph' : v === 'learned' ? 'Learned' : v === 'thoughts' ? 'Thoughts' : v === 'health' ? 'Health' : v === 'self' ? 'Self' : 'Privacy'}
               </button>
             ))}
           </div>
@@ -86,6 +87,8 @@ export function BrainPanel() {
         <div className="flex-1 min-h-0"><ThoughtsView /></div>
       ) : view === 'health' ? (
         <div className="flex-1 min-h-0"><HealthView /></div>
+      ) : view === 'self' ? (
+        <div className="flex-1 min-h-0"><SelfView /></div>
       ) : view === 'privacy' ? (
         <div className="flex-1 min-h-0"><PrivacyView /></div>
       ) : (

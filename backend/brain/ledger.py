@@ -65,6 +65,8 @@ def evidence_exists(eid: str) -> bool:
             return get_planner().get_item(eid[2:]) is not None
         except Exception:
             return False
+    if re.fullmatch(r"e\d+", eid) and store is not None:     # a self_events row (Mayday's own history)
+        return bool(store._rows("SELECT 1 FROM self_events WHERE id=?", (int(eid[1:]),)))
     if store is not None:
         for prefix, table in (("wf_", "workflows"), ("cu_", "curiosity"), ("f_", "facts"), ("e_", "episodes"),
                               ("c_", "commitments"), ("i_", "ideas"), ("l_", "lessons")):

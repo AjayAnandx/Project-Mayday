@@ -804,3 +804,57 @@ def curiosity_list():
     for r in rows:
         r["evidence"] = _json.loads(r["evidence"] or "[]")
     return {"topics": rows}
+
+
+# ---- Self-model: what Mayday did, can do, how it changed and how well it performs ----
+
+@router.get("/self/summary")
+def self_summary():
+    from backend.brain.selfmodel import SUBJECT
+    from backend.brain.selfmodel.block import render
+    from backend.brain.selfmodel.capabilities import latest
+    from backend.brain.selfmodel.metrics import tool_stats
+    store = _store()
+    snap = latest(store)
+    return {"block": render()[0], "stats": tool_stats(),
+            "good": store.find_facts(SUBJECT, "good_at"), "weak": store.find_facts(SUBJECT, "weak_at"),
+            "snapshot_ts": snap["ts"] if snap else None}
+
+
+@router.get("/self/events")
+def self_events(since: str | None = None, kind: str | None = None, limit: int = 200):
+    from backend.brain.selfmodel.events import list_events
+    _store()
+    return list_events(since=since, kind=kind, limit=max(1, min(int(limit), 500)))
+
+
+@router.get("/self/episodes")
+def self_episodes(limit: int = 30):
+    import json as _json
+    rows = _store().list_episodes(kind="self", limit=max(1, min(int(limit), 200)))
+    for r in rows:
+        r["data"] = _json.loads(r.get("data") or "{}")
+    return rows
+
+
+@router.get("/self/capabilities")
+def self_capabilities(at: str | None = None):
+    import json as _json
+    from backend.brain.selfmodel.capabilities import capabilities_at, latest
+    store = _store()
+    if at:
+        m = capabilities_at(at)
+    else:
+        row = latest(store)
+        m = _json.loads(row["manifest"]) if row else None
+    if m is None:
+        raise HTTPException(404, "no capability snapshot for that time")
+    return m
+
+
+@router.get("/self/timeline")
+def self_timeline(since: str | None = None):
+    from backend.brain.selfmodel.events import list_events
+    _store()
+    return list_events(since=since, kinds=("milestone", "code_change", "capability_added", "capability_removed",
+                                           "model_change"), limit=1000, ascending=True)

@@ -158,6 +158,12 @@ def main(argv=None) -> int:
     text = card if a.show_failures else card.split("## Failures")[0] + \
         card[card.index("## Failures"):].splitlines()[0] + "\n"
     sys.stdout.buffer.write(text.encode("utf-8", "replace"))
+    try:  # self-model: answers about Mayday's own history vs its tables (target >= 0.90)
+        from backend.brain_eval import self_qa
+        q = self_qa.score(self_qa.generate(50))
+        print(f"self_qa accuracy {q['accuracy']:.2f} ({q['correct']}/{q['n']})")
+    except Exception as e:
+        print(f"self_qa skipped: {e}")
     return 0
 
 

@@ -163,6 +163,8 @@ def _describe(item: dict) -> str:
     if item["kind"] == "tool_error":
         return (f"The tool '{item['tool']}' failed twice. Latest error: {item['error']}\n"
                 f"Arguments given: {', '.join(item.get('args_keys') or [])}\nUser asked: {item['user_now']}")
+    if item["kind"] == "self_struggle":  # from Mayday's weekly self-reflection (selfmodel.episodes)
+        return f"Mayday's own weekly review found it keeps failing at: {item['text']}"
     return (f"User earlier: {item['user_before']}\nAssistant answered: {item['assistant_before']}\n"
             f"User then said: {item['user_now']}\nSignals: {', '.join(item.get('reasons') or [])}")
 

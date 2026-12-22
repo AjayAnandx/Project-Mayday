@@ -36,6 +36,12 @@ async def lifespan(app: FastAPI):
             logger.info("Paused %d Claude Code build(s) interrupted by restart", n)
     except Exception as _e:
         logger.warning("Claude Code build reset failed: %s", _e)
+    try:  # self-model: capability snapshot (first one is the baseline), off the startup path
+        import threading
+        from backend.brain.selfmodel.capabilities import snapshot as _self_snapshot
+        threading.Thread(target=_self_snapshot, daemon=True, name="self-snapshot").start()
+    except Exception as _e:
+        logger.debug("self snapshot: %s", _e)
     # Person <-> conversation links: new people get linked to their past chats in the
     # background; people that existed before get a one-time link-up (meta flag).
     try:

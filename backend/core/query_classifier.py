@@ -75,6 +75,14 @@ class QueryClassifier:
               r"\bappointments?\b", r"\bwhat'?s\s+(on|upcoming|happening)",
               r"\badd\s+(an?\s+)?event\b", r"\bcreate\s+(an?\s+)?event\b"]),
 
+            ("self", True, "auto",
+             ["BASE", "PERSONALITY"],
+             ["basic", "self", "memory"],
+             [r"\b(about yourself|who are you|what are you|what can you( do)?|what did you( do)?|"
+              r"have you changed|what changed in you|"
+              r"your (abilities|capabilities|tools|performance|history|version|model)|"
+              r"how are you doing|whoami)\b"]),
+
             ("memory", True, "auto",
              ["BASE", "PERSONALITY"],
              ["basic", "memory", "conversation"],

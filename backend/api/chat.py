@@ -820,6 +820,8 @@ SELENIUM_TOOL_NAMES = {}  # Replaced by Playwright — kept empty for backward c
 
 FETCH_TOOL_NAMES = {"fetch"}
 
+SELF_TOOL_NAMES = {"whoami", "my_changes", "my_activity", "my_performance", "capabilities_at"}
+
 GROUP_SETS = {
     "core": CORE_TOOL_NAMES,
     "basic": BASIC_TOOL_NAMES,
@@ -846,6 +848,7 @@ GROUP_SETS = {
     "music": MUSIC_TOOL_NAMES,
     "gmail": GMAIL_TOOL_NAMES,
     "maps": MAPS_TOOL_NAMES,
+    "self": SELF_TOOL_NAMES,
 }
 
 
@@ -1724,6 +1727,28 @@ async def _run_engine(
                 except Exception as _rexc:
                     logger.debug("resolve_args failed: %s", _rexc)
 
+                # Self-model level 4: hold back a gated tool whose recorded success rate is low
+                if isinstance(fn_args, dict):
+                    _held = None
+                    try:
+                        from backend.brain.selfmodel.metrics import needs_confirmation
+                        _held = needs_confirmation(fn_name, fn_args)
+                        if _held:
+                            from backend.brain.selfmodel.events import record as _self_record
+                            from backend.brain.selfmodel.metrics import reliability as _self_rel
+                            _now_ts = datetime.now(timezone.utc).isoformat()
+                            _self_record("action", f"I held back {fn_name} to confirm with you (reliability "
+                                         f"{_self_rel(fn_name)['rate']:.0%})", f"gate:{conv.current_id or ''}:{_now_ts}",
+                                         ts=_now_ts, tool=fn_name, conversation_id=conv.current_id)
+                    except Exception as _gexc:  # a gate error lets the tool run normally
+                        logger.debug("self gate: %s", _gexc)
+                    fn_args.pop("self_confirmed", None)
+                    if _held:
+                        tool_calls_log.append({"function": {"name": fn_name}, "result": _held, "args": fn_args, "is_error": False, "held": True})
+                        conv.add_message("tool", _held, tool_call_id=tool_call_id)
+                        await _send_json(sender, {"type": "tool_call", "name": fn_name, "result": _held, "args": fn_args})
+                        continue
+
                 # ---- Pre-dispatch retain: if same successful call seen before, return cached without re-executing ----
                 _pre_args_hash = json.dumps(fn_args, sort_keys=True, ensure_ascii=False)
                 _pre_success_key = (fn_name, _pre_args_hash)
@@ -1752,6 +1777,7 @@ async def _run_engine(
                     result = result[:MAX_TOOL_RESULT_LENGTH] + "\n...[truncated]"
 
                 tool_calls_log.append({"function": {"name": fn_name}, "result": result, "args": fn_args})
+                _log_entry = tool_calls_log[-1]
 
                 # A2: if project was just created mid-loop, start tracking it
                 if not _ckpt_project_id and fn_name == "create_project" and "created" in result.lower():
@@ -1809,6 +1835,7 @@ async def _run_engine(
                 result_hash = hashlib.sha256(result.encode("utf-8")).hexdigest()[:16]
                 _RE_RESOLVE = re.compile(r"Can't resolve|Cannot find module|TS2307|TS2305|Module not found|Failed to resolve import|Cannot find package|ERR_MODULE_NOT_FOUND", re.I)
                 is_error = result.startswith("Error") or result.startswith("[Stuck") or "error" in result[:80].lower() or bool(_RE_RESOLVE.search(result))
+                _log_entry["is_error"] = is_error  # self-model reliability needs the real outcome
                 # success key ignores result hash (idempotent retain), error key includes hash (different errors = not dup)
                 success_key = (fn_name, args_hash)
                 error_key = (fn_name, args_hash, result_hash)
@@ -2058,6 +2085,12 @@ async def _run_engine(
             get_queue().process_async()
     except Exception:
         pass
+
+    try:  # self-model: tool outcomes (names, arg keys, error class; never values)
+        from backend.brain.selfmodel.events import record_tool_calls
+        record_tool_calls(conv.current_id or "", tool_calls_log, getattr(llm, "last_provider", "") or "")
+    except Exception as e:
+        logger.debug("self events: %s", e)
 
     # Brain V2 P5: log which tools were offered / used / fetched via tool_search.
     try:

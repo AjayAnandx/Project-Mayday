@@ -396,6 +396,26 @@ def nightly(now: datetime, llm=None) -> dict:
         out["decay"] = decay_run(kg)
     except Exception as e:
         logger.warning("decay failed: %s", e)
+    out["self"] = _nightly_self(now, llm)
+    return out
+
+
+def _nightly_self(now: datetime, llm) -> dict:
+    """Self-model daily jobs, each independent: a failure in one never stops the others."""
+    out = {}
+    yesterday = (now.date() - timedelta(days=1)).isoformat()
+    from backend.brain.selfmodel import capabilities, episodes, events, evolution, metrics
+    for name, fn in (("snapshot", lambda: bool(capabilities.snapshot(now))),
+                     ("strengths", lambda: metrics.refresh_strengths(now)),
+                     ("git", evolution.ingest_git),
+                     ("status_log", evolution.ingest_status_log),
+                     ("ledger", lambda: events.ingest_ledger(now)),
+                     ("episode", lambda: bool(llm is not None and episodes.write_self_episode(yesterday, llm)))):
+        try:
+            out[name] = fn()
+        except Exception as e:
+            logger.debug("self-model nightly %s failed: %s", name, e)
+            out[f"{name}_error"] = str(e)[:200]
     return out
 
 
@@ -407,7 +427,13 @@ def weekly(now: datetime, llm=None) -> dict:
         from backend.brain.budget import worker
         llm = worker("reflection")
     p = build_persona(kg, llm)
-    return {"persona_lines": len(p["lines"]) if p else 0}
+    out = {"persona_lines": len(p["lines"]) if p else 0}
+    try:
+        from backend.brain.selfmodel.episodes import self_reflect
+        out["self_facts"] = len(self_reflect(now, llm))
+    except Exception as e:
+        logger.debug("self reflect failed: %s", e)
+    return out
 
 
 def maybe_reflect(now: datetime | None = None, llm=None) -> list[str]:

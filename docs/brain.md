@@ -107,6 +107,18 @@ only if capture is unavailable. Users review items in the **Brain → Learned** 
 - `GET /api/brain/sensors` shows which collectors are online and the live focus/away state.
 - To add a new signal: add the kind to `signals.KINDS` (with its collector), publish it where it happens, and extend `test_brain_signals.py`.
 
+## Self-model: `backend/brain/selfmodel/`
+What Mayday did, can do, how it changed and how reliable it is, from records only (plan: `docs/plans/2026-12-21-mayday-self-model.md`).
+- **Tables** (`brain.db`): `self_events` (one row per tool call / ledger action / suggestion outcome / lesson / capability or model change / commit / status-log milestone; unique `(source, kind)`, timestamps stored in UTC), `capability_snapshots` (tool + MCP + model + feature manifest, hashed; the first is a baseline that records no "added" events), `self_block_versions`.
+- **Privacy:** tool-call events keep the tool name, argument *keys* and the error class (text before the first `:`), never argument values or results. `forget` blanks events whose action/suggestion cites the forgotten fact (`events.redact_source`).
+- **Jobs:** startup snapshot (thread). Nightly (`reflection._nightly_self`, each step independent): snapshot, `refresh_strengths` (`good_at` ≥ 95% / `weak_at` ≤ 70% facts on subject `self`, needs ≥ 10 calls in 30 days), `ingest_git`, `ingest_status_log`, `ingest_ledger`, `write_self_episode(yesterday)`. Weekly: `self_reflect` → `improving` / `struggling` / `changed` facts; struggles go to the lessons queue (`self_struggle`).
+- **Citation rule:** every episode/reflection item must cite `e<id>` event ids that exist and pass `ledger.validate_why`, or it is dropped; the episode summary is built from surviving items only. Prompts carry the no-feelings sentence (`selfmodel.NO_FEELINGS`).
+- **Context:** `now_block` always adds the identity line; a self-question (`block.is_self_query`, classifier intent `self`) adds the full block (≤ 1500 chars: new this week, code changes, strong/weak, yesterday, Caution lines), versioned in `self_block_versions`.
+- **Tools:** `whoami`, `my_changes`, `my_activity`, `my_performance`, `capabilities_at` (group `self`).
+- **Gate (level 4):** a tool in `self_model.gate_tools` with a recorded success rate below `gate_rate` is held back once with a "confirm, then call again with self_confirmed=true" result; logged as an `action` event. Held, cached and stuck-guard repeats do not count towards reliability.
+- **API / UI:** `GET /api/brain/self/{summary,events,episodes,capabilities,timeline}`; Brain → Self tab (`SelfView.tsx`).
+- **Measure:** `backend/brain_eval/self_qa.py` (printed by `python -m backend.brain_eval.run`, target ≥ 0.90). Kill switch: `self_model.enabled: false`.
+
 ## Privacy
 `backend/memory/sensitivity.py`: `is_sensitive(relation, value)` covers phone, e-mail, address, credentials, account and ID numbers, and runs of 9 or more digits that are not dates. `redact(text)` masks them in any injected block. Private facts are stored but never put in default prompts or sent to the persona pass.
 

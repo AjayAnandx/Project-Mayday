@@ -3113,6 +3113,11 @@ _PARAM_ALIASES: dict[str, dict[str, str]] = {
 _PARAM_ALIASES.update(FS_PARAM_ALIASES)
 FUNCTION_MAP.update(FS_FUNCTIONS)
 
+# Self-model tools (whoami, my_changes, my_activity, my_performance, capabilities_at)
+from backend.brain.selfmodel.tools import TOOL_DEFINITIONS as _SELF_DEFS, FUNCTIONS as _SELF_FUNCS  # noqa: E402
+LOCAL_TOOL_DEFINITIONS.extend(_SELF_DEFS)
+FUNCTION_MAP.update(_SELF_FUNCS)
+
 _TOOL_DEFAULTS: dict[str, dict[str, object]] = {
     "add_project_note": {"filename": "notes.md"},
     "add_research_note": {"filename": "notes.md"},

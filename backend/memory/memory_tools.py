@@ -271,6 +271,19 @@ def recall_entity(name: str = "", entity: str = "") -> str:
 
 
 # ------------------------------------------------------------------ delete
+def _redact_self(store, fid: str) -> None:
+    """Forgetting a fact blanks self-model events that came from records citing it."""
+    try:
+        from backend.brain.selfmodel.events import redact_source
+        for table in ("actions", "suggestions"):
+            cols = {r["name"] for r in store._rows(f"PRAGMA table_info({table})")}
+            if "evidence" in cols:
+                for r in store._rows(f"SELECT id FROM {table} WHERE evidence LIKE ?", (f"%{fid}%",)):
+                    redact_source(f"{table}:{r['id']}")
+    except Exception:
+        pass
+
+
 def _reject_facts(kg, node_id: str, predicate: str | None = None, obj: str | None = None) -> int:
     store = getattr(kg, "_store", None)
     if store is None:
@@ -284,6 +297,7 @@ def _reject_facts(kg, node_id: str, predicate: str | None = None, obj: str | Non
                 continue
             store.update_fact(f["id"], status="rejected")
             n += 1
+            _redact_self(store, f["id"])
     except Exception:
         pass
     return n
