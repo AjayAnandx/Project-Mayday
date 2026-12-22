@@ -58,6 +58,11 @@ export function useSurface(kind: 'chips' | 'tray', pollMs = 30000) {
       setItems(prev => prev.filter(x => x.id !== it.id))
       if (outcome === 'accepted') {
         if (it.chat_prompt) window.dispatchEvent(new CustomEvent('mayday-chat-send', { detail: it.chat_prompt }))
+        // a new-release card: the accepted action resolved the release into a `music` message for the player
+        try {
+          const music = JSON.parse(body?.result?.action?.undo_payload || '{}')?.music
+          if (music) window.dispatchEvent(new CustomEvent('mayday-music', { detail: { type: 'music', ...music } }))
+        } catch { /* not a music action */ }
         window.dispatchEvent(new CustomEvent('planner-changed'))
         if (body?.result?.done === false && body.result.error) return String(body.result.error)
       }

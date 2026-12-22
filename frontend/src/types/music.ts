@@ -11,6 +11,7 @@ export interface MusicTrack {
   stream_url: string
   is_audio_only?: boolean
   kind?: 'song' | 'video'
+  source?: 'user' | 'auto'  // 'auto' = queued by autoplay, not chosen by the listener
 }
 
 export interface MusicMessage {

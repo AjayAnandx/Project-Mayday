@@ -38,6 +38,56 @@ def record_history(body: HistoryIn):
     return entry
 
 
+class EventIn(BaseModel):
+    video_id: str
+    event: str                      # finished | skipped
+    played_sec: float = 0
+    duration_sec: float = 0
+    source: str = "user"            # user chose it | auto (queued by autoplay)
+
+
+@router.post("/events")
+def record_event(body: EventIn):
+    """A track finished or was skipped. Feeds the taste model (early skips lower an artist's score)."""
+    if not get_music_history().record_event(body.video_id, body.event, body.played_sec, body.duration_sec, body.source):
+        raise HTTPException(status_code=400, detail="bad event")
+    return {"ok": True}
+
+
+# ── music companion: taste learned from songs, new-release watcher ───────────
+
+@router.get("/taste")
+def music_taste():
+    """The artists Mayday watches, with the songs (favourites and repeats) that earned each one a place."""
+    from backend.core import music_taste
+    return {"artists": music_taste.watchlist(resolve_budget=0, pause=False), "config": music_taste.cfg()}
+
+
+@router.get("/releases")
+def music_releases_list(limit: int = Query(default=30, ge=1, le=100)):
+    from backend.core.music_history import get_music_history as _h
+    rows = _h().query("SELECT s.title, s.kind, s.year, s.first_seen, s.seed, s.notified_at, a.name AS artist "
+                      "FROM music_seen s LEFT JOIN music_artists a ON a.artist_id = s.artist_id "
+                      "ORDER BY s.first_seen DESC LIMIT ?", (limit,))
+    return {"releases": rows}
+
+
+@router.post("/releases/scan")
+def music_releases_scan():
+    """Run a release scan now (blocking, up to a minute). The first scan of an artist only records what exists."""
+    from backend.core import music_releases, music_taste
+    music_taste.watchlist(resolve_budget=25)          # learn the artists behind the songs first
+    return music_releases.scan()
+
+
+@router.post("/artists/{artist_id}/mute")
+def music_artist_mute(artist_id: str, muted: bool = True):
+    h = get_music_history()
+    h.execute("INSERT OR IGNORE INTO music_artists(artist_id, name) VALUES (?,?)", (artist_id, ""))
+    h.execute("UPDATE music_artists SET muted=? WHERE artist_id=?", (int(muted), artist_id))
+    return {"artist_id": artist_id, "muted": muted}
+
+
 @router.get("/history")
 def get_history(limit: int = Query(default=20, ge=1, le=100)):
     hist = get_music_history()

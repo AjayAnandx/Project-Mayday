@@ -99,13 +99,15 @@ def fs_find(query: str = "", root: str = "", kind: str = "any", modified_after: 
             from datetime import datetime
             after = datetime.fromisoformat(modified_after).timestamp()
         starts = [_p(root)] if root else _roots()
+        cfg = fp.settings()  # once: settings() re-parses config.yaml (~0.17 s) on every call
         deadline = time.time() + _FIND_SECONDS
-        hits, seen, truncated = [], 0, False
+        hits, seen, truncated, found = [], 0, False, set()
         for start in starts:
-            if fp.check(start, "find").verdict == fp.DENY:
+            if fp.check(start, "find", cfg).verdict == fp.DENY:
                 continue
             for cur, dirs, files in os.walk(start):
-                dirs[:] = [d for d in dirs if d.lower() not in _SKIP_DIRS and not fp.is_protected(os.path.join(cur, d))]
+                dirs[:] = [d for d in dirs if d.lower() not in _SKIP_DIRS and not d.startswith(".")  # hidden tool dirs: noise
+                           and not fp.is_protected(os.path.join(cur, d), cfg)]
                 names = ([(d, True) for d in dirs] if kind.lower() in ("any", "folder", "dir") else []) + \
                         ([(f, False) for f in files] if kind.lower() not in ("folder", "dir") else [])
                 for name, is_dir in names:
@@ -124,6 +126,10 @@ def fs_find(query: str = "", root: str = "", kind: str = "any", modified_after: 
                         continue
                     if min_size_mb and not is_dir and st.st_size < min_size_mb * 1048576:
                         continue
+                    key = os.path.normcase(str(full))
+                    if key in found:  # a favourite folder is walked again inside the home root
+                        continue
+                    found.add(key)
                     hits.append((full, is_dir, st))
                 if time.time() > deadline or seen > _FIND_CAP * 50 or len(hits) >= _FIND_CAP:
                     truncated = True
@@ -262,7 +268,10 @@ def fs_copy(source: str, destination: str, confirm: str = "") -> str:
         if target.exists():
             _trash(target)  # replaced item stays recoverable
         if s.is_dir():
-            shutil.copytree(s, target)
+            # skip nested secrets (.env, .ssh, tokens...) and symlinks: only the top folder was checked
+            def _skip(d, names):
+                return {n for n in names if os.path.islink(os.path.join(d, n)) or fp.is_protected(os.path.join(d, n))}
+            shutil.copytree(s, target, ignore=_skip)
         else:
             shutil.copy2(s, target)
         _log("create", target, kind="copy", source=str(s))
@@ -359,14 +368,15 @@ def fs_delete(paths: str, confirm: str = "") -> str:
 def _zip_to_uploads(items: list[Path], name: str = "") -> Path:
     base = re.sub(r"[^\w\-. ]+", "_", name or (items[0].stem if len(items) == 1 else "files")).strip() or "files"
     out = _uploads_dir() / f"{uuid.uuid4().hex[:12]}_{base}.zip"
+    cfg = fp.settings()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for it in items:
             if it.is_dir():
                 for root, dirs, files in os.walk(it):
-                    dirs[:] = [d for d in dirs if d.lower() not in _SKIP_DIRS and not fp.is_protected(os.path.join(root, d))]
+                    dirs[:] = [d for d in dirs if d.lower() not in _SKIP_DIRS and not fp.is_protected(os.path.join(root, d), cfg)]
                     for f in files:
                         fp_ = Path(root) / f
-                        if fp.is_protected(fp_):
+                        if fp.is_protected(fp_, cfg):
                             continue
                         z.write(fp_, Path(it.name) / fp_.relative_to(it))
             else:
@@ -508,8 +518,9 @@ def fs_organize(folder: str, rule: str = "type", confirm: str = "") -> str:
         if rule not in ("type", "date", "extension"):
             return "rule must be one of: type, date, extension."
         plan: list[tuple[Path, Path]] = []
+        cfg = fp.settings()
         for f in sorted(root.iterdir()):
-            if not f.is_file() or f.name.startswith(".") or fp.is_protected(f):
+            if not f.is_file() or f.name.startswith(".") or fp.is_protected(f, cfg):
                 continue
             plan.append((f, root / _organize_target(f, rule) / f.name))
         if not plan:

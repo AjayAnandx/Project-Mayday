@@ -1,7 +1,8 @@
 import logging
 import re
 
-from backend.core.project_runner import ProjectRunner
+from backend.core import file_confirm
+from backend.core.project_runner import ProjectRunner, needs_approval
 
 logger = logging.getLogger(__name__)
 
@@ -18,11 +19,14 @@ def sandbox_start(project_name: str) -> str:
     return runner.prepare()
 
 
-def sandbox_exec(project_name: str, command: str, background: bool = False) -> str:
+def sandbox_exec(project_name: str, command: str, background: bool = False, confirm: str | None = None) -> str:
     slug = _to_slug(project_name)
     runner = ProjectRunner.get(slug)
     if not runner:
         return f"No sandbox found for '{project_name}'. Call sandbox_start first."
+    if needs_approval(command) and not file_confirm.consume(confirm, "exec", [str(runner.project_dir)], {"cmd": command}):
+        return file_confirm.request("exec", [str(runner.project_dir)], f"Run this command in {slug}?",
+                                    {"cmd": command}, [command])
     if background:
         result = runner.exec_background(command)
         return result["message"]

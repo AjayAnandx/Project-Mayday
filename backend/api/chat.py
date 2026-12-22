@@ -137,9 +137,14 @@ async def _prepare_followup(conv, user_text: str) -> None:
             if upd.get("stop_reason") == "question limit reached":
                 mode = "finish"  # we ran out of questions; the user didn't refuse anything
             _FOLLOWUP_GUIDANCE[key] = fd.guidance(upd, mode, upd.get("stage"), fu.facts_of(upd))
+            if row.get("kind") == "prep" and upd.get("subject") and not row.get("subject"):
+                await loop.run_in_executor(None, fu.write_back_subject, upd)
+            elif row.get("kind") == "gap":
+                await loop.run_in_executor(None, fu.apply_gap_answer, upd)
             return
         det = fu.detect(user_text)
         if det:
+            await loop.run_in_executor(None, fu.ensure_prep_thread, det, user_text)
             thread = fu.ensure_thread(det, user_text)
             if thread and thread["state"] == "pending" and not thread["asked_count"]:
                 _FOLLOWUP_GUIDANCE[key] = fd.guidance(thread, "ack")
@@ -147,33 +152,77 @@ async def _prepare_followup(conv, user_text: str) -> None:
         logger.debug("follow-up prepare failed: %s", e)
 
 
-async def _maybe_send_followup_opener(sender, conv) -> None:
-    """A fresh chat (empty conversation) on a visit: if a follow-up is due, open with the check-in.
-    Stored as a real assistant message so the user's reply continues in the same conversation."""
+async def _deliver_followup(sender, conv, row, loop, *, claimed: bool = False) -> bool:
+    """Compose, store and send one check-in as a real assistant message. ``speech`` is the plain sentence
+    for the voice pipeline (the content is an OpenUI program, which can't be read aloud)."""
+    from backend.brain import followup_dialog as fd
+    from backend.brain import followups as fu
+    from backend.brain.budget import worker
+    if not claimed and not await loop.run_in_executor(None, fu.claim, row["id"]):
+        return False  # another device/tab is already sending this one
     try:
-        from backend.brain import followup_dialog as fd
+        shown = await loop.run_in_executor(None, fu.effective, row)
+        text, program = await loop.run_in_executor(None, fd.compose_opener, shown, worker("followups"))
+        cid = conv.ensure()
+        conv.add_message("assistant", program)
+    except BaseException:  # incl. CancelledError on disconnect/restart, or the thread stays claimed forever
+        fu.release(row["id"])
+        raise
+    await loop.run_in_executor(None, fu.mark_opened, row["id"], cid)
+    await _send_json(sender, {"type": "final", "content": program, "proactive": True, "speech": text,
+                              "kind": row.get("kind") or "after", "speak": bool(fu.settings()["speak"])})
+    await _send_json(sender, {"type": "done"})
+    return True
+
+
+async def _maybe_send_followup_opener(sender, conv) -> None:
+    """A fresh chat (empty conversation) on a visit: if a check-in is due (how did it go / did you prepare /
+    what's the exam), open with it. Stored as a real assistant message so the reply continues the chat."""
+    try:
         from backend.brain import followups as fu
         if conv.current_id and conv.get_context():
             return  # never interrupt a conversation already under way
         loop = asyncio.get_running_loop()
         await loop.run_in_executor(None, fu.sweep)
         await loop.run_in_executor(None, fu.scan_planner)   # exams/interviews in the Planner that just ended
+        await loop.run_in_executor(None, fu.scan_upcoming)  # ...and the ones coming up: "did you prepare?"
+        await loop.run_in_executor(None, fu.scan_gaps)      # ...and dated events with no time yet
         row = await loop.run_in_executor(None, fu.pick_opener)
-        if not row or not await loop.run_in_executor(None, fu.claim, row["id"]):
-            return  # nothing due, or another device/tab is already sending this opener
-        from backend.brain.budget import worker
-        try:
-            _text, program = await loop.run_in_executor(None, fd.compose_opener, row, worker("followups"))
-            cid = conv.ensure()
-            conv.add_message("assistant", program)
-        except BaseException:  # incl. CancelledError on disconnect/restart, or the thread stays claimed forever
-            fu.release(row["id"])
-            raise
-        await loop.run_in_executor(None, fu.mark_opened, row["id"], cid)
-        await _send_json(sender, {"type": "final", "content": program})
-        await _send_json(sender, {"type": "done"})
+        if row:
+            await _deliver_followup(sender, conv, row, loop)
     except Exception as e:
         logger.debug("follow-up opener failed: %s", e)
+
+
+def _user_is_focused() -> bool:
+    try:
+        from backend.brain.working import get_working
+        st = get_working().snapshot().get("state") or {}
+        f = st.get("focus")
+        return f is True or (isinstance(f, (int, float)) and f >= 0.7) or str(f).lower() in ("deep", "high")
+    except Exception:
+        return False
+
+
+async def _maybe_send_midsession_ask(sender, conv) -> None:
+    """The client says the user has been idle a while in a conversation: if a prep / how-did-it-go question
+    is due, ask it now, like a person who waited for a pause. Never while the last word is the user's (an
+    unanswered request) or while the user is in deep focus."""
+    try:
+        from backend.brain import followups as fu
+        if not fu.settings()["midsession_enabled"] or _user_is_focused():
+            return
+        ctx = conv.get_context() if conv.current_id else []
+        if ctx and ctx[-1].get("role") == "user":
+            return
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, fu.sweep)
+        await loop.run_in_executor(None, fu.scan_upcoming)
+        row = await loop.run_in_executor(None, lambda: fu.pick_opener(kinds=("prep", "after")))
+        if row:
+            await _deliver_followup(sender, conv, row, loop)
+    except Exception as e:
+        logger.debug("mid-session ask failed: %s", e)
 
 
 def _emit_turn_signals(text: str, conv_id: str, recent_user_texts: list[str] | None,
@@ -1450,7 +1499,8 @@ async def _run_engine(
 
     send_tools = filtered_tools if llm_tool_choice != "none" else []
     from backend.core import mail_taint as _mt
-    _taint = _mt.tainted(messages)          # mail text in context: only local tools this turn (FRD 13.6.1)
+    _mail = _mt.tainted(messages)           # mail text in context: only local tools this turn (FRD 13.6.1)
+    _taint = _mail                          # becomes True after a web read too (web taint lasts this turn)
     if _taint:
         send_tools = _mt.filter_tools(send_tools)
 
@@ -1638,9 +1688,10 @@ async def _run_engine(
         if iteration > 1:
             # Subsequent iterations must keep the same tool set (otherwise model hallucinates tool_calls with tools=[] → infinite loop)
             loop_tools = filtered_tools if llm_tool_choice != "none" else []
-            _taint = _taint or _mt.tainted(messages)
+            _mail = _mail or _mt.tainted(messages)
+            _taint = _taint or _mail
             if _taint:
-                loop_tools = _mt.filter_tools(loop_tools)
+                loop_tools = _mt.filter_tools(loop_tools, web_only=not _mail)
             logger.info("LLM iter %d: calling with %d tools, msgs=%d", iteration, len(loop_tools), len(messages))
             try:
                 content, tool_calls, _streamed = await _llm_turn(messages, loop_tools, llm_tool_choice)
@@ -1694,14 +1745,15 @@ async def _run_engine(
                         continue
 
                 # taint gate at dispatch too: the model can call a tool it was not offered
-                if _taint and not _mt.allowed(fn_name):
-                    logger.warning("mail taint: blocked %s", fn_name)
+                if _taint and not _mt.allowed(fn_name, web_only=not _mail):
+                    logger.warning("taint: blocked %s", fn_name)
                     await _send_json(sender, {"type": "tool_call", "name": fn_name, "result": _mt.REFUSAL,
                                               "args": fn_args if isinstance(fn_args, dict) else {}})
                     conv.add_message("tool", _mt.REFUSAL, tool_call_id=tool_call_id)
                     continue
                 if fn_name in _mt.TAINT_SOURCES:
                     _taint = True
+                    _mail = _mail or fn_name in _mt.MAIL_READ_TOOLS
 
                 if fn_name == "suggest_skill":
                     skill_name = fn_args.get("name", "")
@@ -2374,7 +2426,13 @@ async def chat_websocket(websocket: WebSocket):
     try:
         while True:
             data = await websocket.receive_text()
-            msg = json.loads(data)
+            try:
+                msg = json.loads(data)
+                if not isinstance(msg, dict):
+                    raise ValueError("not an object")
+            except ValueError:
+                await _send_json(sender, {"type": "error", "content": "Malformed message ignored"})
+                continue
             if msg.get("type") == "message":
                 user_text = msg.get("content", "")
                 # The conversation is created on the first real message, not on connect
@@ -2495,6 +2553,8 @@ async def chat_websocket(websocket: WebSocket):
                     logger.warning("confirm_phase failed: %s", e)
             elif msg.get("type") == "followup_opener":
                 await _maybe_send_followup_opener(sender, conv)
+            elif msg.get("type") == "followup_poll":
+                await _maybe_send_midsession_ask(sender, conv)
             elif msg.get("type") == "new_conversation":
                 conv.reset()          # the new conversation is created by its first message
                 await _send_json(sender, {"type": "conversation_created"})

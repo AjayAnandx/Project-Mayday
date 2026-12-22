@@ -214,12 +214,10 @@ def search_song(artist: str = "", track: str = "", query: str = "", max_results:
     return {"tracks": tracks}
 
 
-# Progressive first (spec ~480p mini window, capped 720p), then any progressive, then audio-only fallback (accepted per user).
-_FORMAT_CHAIN = [
-    "best[ext=mp4][height<=720]/best[height<=720]/best",
-    "best",
-    "bestaudio[ext=m4a]/bestaudio/bestaudio[ext=webm]",
-]
+# Progressive first (spec ~480p mini window, capped 720p), then any progressive, then audio-only (accepted per user).
+_FORMAT_SPEC = "best[ext=mp4][height<=720]/best[height<=720]/best/bestaudio[ext=m4a]/bestaudio"
+_RESOLVE_CACHE: dict[str, tuple[float, dict]] = {}
+_RESOLVE_TTL = 600  # stream URLs live for hours; 10 min keeps repeats and prefetch instant
 
 
 def _clean_ytdlp_error(text: str) -> str:
@@ -281,81 +279,53 @@ def resolve_stream(video_id: str) -> dict:
         else:
             logger.warning("music.cookies_file not found: %s", cf)
 
-    # Use android client first (bypasses many po_token / nsig failures) then web fallback.
-    # --no-warnings hides the noisy "-f best selects pre-merged" warning that previously polluted error[:500].
     url = f"https://www.youtube.com/watch?v={vid}"
+    hit = _RESOLVE_CACHE.get(vid)
+    if hit and time.time() - hit[0] < _RESOLVE_TTL:
+        return dict(hit[1])
+
     last_err = ""
-    last_is_audio_only = False
-
-    for fmt in _FORMAT_CHAIN:
-        is_audio_only = fmt.startswith("bestaudio")
-        # Build command per format attempt
-        base_cmd = [
-            "python", "-m", "yt_dlp",
-            "--no-warnings",
-            "--no-playlist",
-            "--extractor-args", "youtube:player_client=android,web",
-            "-f", fmt,
-            "-g",
-        ] + cookies_args
-
-        for attempt in range(2):  # 2 tries per format (light backoff)
+    deadline = time.time() + 25
+    # One yt-dlp run per client; yt-dlp walks the format chain itself, so a video with only DASH
+    # streams costs one extraction, not six. Default client first: android,web now often returns
+    # storyboards only. A "format not available" error is not retried (a retry cannot help).
+    for client in (None, "android,web"):
+        for attempt in range(2):
+            if time.time() > deadline:
+                break
+            cmd = ["python", "-m", "yt_dlp", "--no-warnings", "--no-playlist",
+                   *(["--extractor-args", f"youtube:player_client={client}"] if client else []),
+                   "-f", _FORMAT_SPEC, "--print", "%(vcodec)s", "--print", "urls"] + cookies_args + [url]
+            logger.info("yt-dlp resolve client=%s attempt %d for %s", client or "default", attempt + 1, vid)
             try:
-                cmd = base_cmd + [url]
-                logger.info("yt-dlp resolve fmt=%r attempt %d for %s", fmt, attempt + 1, vid)
-                proc = subprocess.run(
-                    cmd,
-                    capture_output=True,
-                    text=True,
-                    timeout=15,
-                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-                )
-                if proc.returncode == 0:
-                    out = (proc.stdout or "").strip().splitlines()
-                    http_lines = [ln.strip() for ln in out if ln.strip().startswith("http")]
-                    if not http_lines:
-                        last_err = "yt-dlp returned no URL"
-                        # try next format / retry
-                    else:
-                        # -g for progressive/audio-only returns single URL; if somehow 2 (bv+ba) pick audio (second) as fallback
-                        stream_url = http_lines[0]
-                        if len(http_lines) > 1:
-                            # DASH split occurred despite progressive fmt — log and pick first
-                            logger.warning("yt-dlp returned %d URLs for fmt %r, using first", len(http_lines), fmt)
-                        result: dict = {"stream_url": stream_url, "video_id": vid}
-                        if is_audio_only:
-                            result["is_audio_only"] = True
-                        return result
-                else:
-                    raw = (proc.stderr or proc.stdout or "").strip()
-                    cleaned = _clean_ytdlp_error(raw)
-                    last_err = cleaned or f"yt-dlp exit {proc.returncode}"
-                    last_is_audio_only = is_audio_only
-                    if _is_rate_limited(raw) or _is_rate_limited(last_err):
-                        last_err += " — try adding a cookies.txt via config.yaml music.cookies_file (or run pip install -U yt-dlp)"
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=20,
+                                      creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
             except FileNotFoundError:
                 return {"error": "yt-dlp not installed (pip install yt-dlp)"}
             except subprocess.TimeoutExpired:
-                last_err = "yt-dlp timed out (15s)"
-                last_is_audio_only = is_audio_only
+                last_err = "yt-dlp timed out (20s)"
+                continue
             except Exception as e:
                 last_err = str(e)
-                last_is_audio_only = is_audio_only
+                continue
+            out = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+            urls = [ln for ln in out if ln.startswith("http")]
+            if proc.returncode == 0 and urls:
+                vcodec = out[0] if out and not out[0].startswith("http") else ""
+                result: dict = {"stream_url": urls[0], "video_id": vid}
+                if vcodec == "none":
+                    result["is_audio_only"] = True
+                _RESOLVE_CACHE[vid] = (time.time(), result)
+                return dict(result)
+            raw = (proc.stderr or proc.stdout or "").strip()
+            last_err = _clean_ytdlp_error(raw) or f"yt-dlp exit {proc.returncode}"
+            if _is_rate_limited(raw) or _is_rate_limited(last_err):
+                last_err += " - try adding a cookies.txt via config.yaml music.cookies_file (or run pip install -U yt-dlp)"
+            if "not available" in last_err.lower():
+                break
+            time.sleep(0.6)
 
-            if attempt < 1:
-                time.sleep(0.6 * (attempt + 1))
-
-        # If progressive 720p failed, fall through to next fmt in chain silently;
-        # only sleep gap between formats on real failure
-        if fmt != _FORMAT_CHAIN[-1]:
-            # Brief gap before next format to avoid hammering
-            time.sleep(0.3)
-
-    # Exhausted chain — surface clean error
-    hint = ""
-    if last_is_audio_only:
-        hint = " (also tried audio-only fallback)"
-    return {"error": f"Could not resolve stream for {vid}{hint}: {last_err[:400]}"}
+    return {"error": f"Could not resolve stream for {vid}: {last_err[:400]}"}
 
 
 def get_radio(seed_id: str, n: int = 20) -> dict:

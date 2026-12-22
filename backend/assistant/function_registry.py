@@ -920,6 +920,7 @@ LOCAL_TOOL_DEFINITIONS = [
                 "properties": {
                     "path": {"type": "string", "description": "Path to the file"},
                     "content": {"type": "string", "description": "Full content to write to the file"},
+                    "confirm": {"type": "string", "description": "Approval token from a previous needs_confirmation result. Only pass it after the user said yes."},
                 },
                 "required": ["path", "content"],
             },
@@ -1547,6 +1548,7 @@ LOCAL_TOOL_DEFINITIONS = [
                     "project_name": {"type": "string", "description": "Project name"},
                     "command": {"type": "string", "description": "Shell command to run in the project directory"},
                     "background": {"type": "boolean", "description": "If true, run in background (don't wait for exit). Use to start dev servers.", "default": False},
+                    "confirm": {"type": "string", "description": "Approval token from a previous needs_confirmation result. Only pass it after the user said yes."},
                 },
                 "required": ["project_name", "command"],
             },
@@ -2124,13 +2126,14 @@ LOCAL_TOOL_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "music_play",
-            "description": "Music playback via YouTube Music (PlayerBar). play: play a song now ('play X'). queue: add a song without interrupting. radio: 20-track mix seeded by a track. mood: mood/genre playlist (chill, focus, party, workout). favorites: play saved favorites ('play my favorites', optional language/shuffle). It searches YouTube itself — for ANY 'play <song>' request call this immediately with action='play' and NEVER call web search first to identify the song.",
+            "description": "Music playback via YouTube Music (PlayerBar). play: play a song now ('play X'). queue: add a song to the queue without interrupting ('add some <artist> songs to the queue' = action queue with artist and optional count; 'queue X', 'que X', 'add X next', 'add X to the queue'). radio: 20-track mix seeded by a track. mood: mood/genre playlist (chill, focus, party, workout). favorites: play saved favorites ('play my favorites', optional language/shuffle). It searches YouTube itself — for ANY 'play <song>' request call this immediately with action='play' and NEVER call web search first to identify the song. A bare song title or 'X from Y' / 'X by Y' means play it. For 'them'/'these'/'all' with queue, pass every song name from your previous answer in songs. Never say you are playing or queuing something unless this tool returned it.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "action": {"type": "string", "enum": ["play", "queue", "radio", "mood", "favorites"], "description": "play: play now. queue: add to queue. radio: mix from seed_track. mood: playlist from mood. favorites: play saved favorites."},
                     "artist": {"type": "string", "description": "Artist name"},
                     "song": {"type": "string", "description": "Song title (play/queue)"},
+                    "songs": {"type": "array", "items": {"type": "string"}, "description": "Several song names to queue at once (queue)"},
                     "seed_track": {"type": "string", "description": "Seed song title (radio)"},
                     "mood": {"type": "string", "description": "Mood/genre: chill, focus, party, workout, romantic, energetic, sleep (mood)"},
                     "count": {"type": "integer", "description": "Tracks to queue (mood default 15, favorites default 15)"},
@@ -2145,7 +2148,7 @@ LOCAL_TOOL_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "music_discover",
-            "description": "Music discovery via YouTube/YouTube Music. trending: trending songs from charts, biased by history language ('what's trending'). top: your most-played songs, optional language. search: search videos by topic with sort (relevance/view_count/rating/upload_date), recency and trusted-channel filters. recommend: compare top videos for a query and autoplay the best ('which video is best').",
+            "description": "Music discovery via YouTube/YouTube Music. trending: trending songs from charts, biased by history language ('what's trending'). top: your most-played songs, optional language. search: search videos by topic with sort (relevance/view_count/rating/upload_date), recency and trusted-channel filters. recommend: compare top videos for a query and autoplay the best ('which video is best'). Only for browsing/listing; to play or queue songs use music_play.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -2652,9 +2655,9 @@ def _dispatch_merged(tool: str, action, args: dict) -> str:
 
 
 def music_play(action="", artist="", song="", seed_track="", mood="", count=None,
-               shuffle=None, language="", track="", query=""):
+               shuffle=None, language="", track="", query="", songs=None):
     """Play/queue/radio/mood/favorites playback (routes to media_functions)."""
-    return _dispatch_merged("music_play", action, {
+    return _dispatch_merged("music_play", action, {"songs": songs,
         "artist": artist, "song": song, "seed_track": seed_track, "mood": mood,
         "count": count, "shuffle": shuffle, "language": language,
         "track": track, "query": query,

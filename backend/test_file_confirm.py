@@ -38,6 +38,23 @@ def test_token_alone_is_not_approval():
     assert fc.consume(pid, "delete", ["C:/x/a.txt"])
 
 
+def test_bare_yes_must_be_the_whole_message():
+    res = fc.request("delete", ["C:/x/a.txt"], "s")
+    pid = json.loads(res)["pending_id"]
+    fc.note_user_message("yes, and what's the weather?", allow_bare_yes=True)
+    assert not fc.consume(pid, "delete", ["C:/x/a.txt"])
+    fc.note_user_message("Yes!", allow_bare_yes=True)
+    assert fc.consume(pid, "delete", ["C:/x/a.txt"])
+
+
+def test_code_must_come_with_its_own_op_id():
+    res = fc.request("delete", ["C:/x/a.txt"], "s")
+    pid = json.loads(res)["pending_id"]
+    code = re.search(r"#(\w+)", json.loads(res)["ui"]["lang"]).group(1)
+    fc.note_user_message(f"look at this: #{code}")  # code alone, not the card's phrase
+    assert not fc.consume(pid, "delete", ["C:/x/a.txt"])
+
+
 def test_code_never_in_what_the_model_reads():
     res = json.loads(fc.request("delete", ["a"], "s"))
     code = re.search(r"#(\w+)", res["ui"]["lang"]).group(1)

@@ -72,6 +72,18 @@ export function VoiceMode({ onExit }: VoiceModeProps) {
     prevStreaming.current = streaming
   }, [messages, streaming, mode])
 
+  // A check-in Mayday started itself ("did you prepare for tomorrow's exam?"): classic voice reads it through
+  // the voice_content effect above; realtime voice is told to say it once the session is listening.
+  const spokenProactive = useRef('')
+  useEffect(() => {
+    if (mode !== 'realtime' || rt.state !== 'listening') return
+    const last = messages[messages.length - 1]
+    if (last?.role !== 'assistant' || !last.proactive || !last.voice_content || last.id === spokenProactive.current) return
+    spokenProactive.current = last.id
+    rt.say(last.voice_content)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages, mode, rt.state])
+
   // Speak finished-research announcements while classic voice is open
   useEffect(() => {
     if (mode !== 'classic') return

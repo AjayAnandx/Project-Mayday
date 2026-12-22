@@ -1,5 +1,8 @@
 from fastapi import APIRouter, File, UploadFile, Form, HTTPException
 
+from backend.api.documents import read_capped
+from backend.functions.data_import import MAX_UPLOAD_BYTES
+
 from backend.functions.data_import import (
     import_data,
     import_data_to_store,
@@ -19,7 +22,7 @@ async def upload_file(file: UploadFile = File(...)):
     if not file.filename.lower().endswith((".xlsx", ".xls", ".csv")):
         raise HTTPException(status_code=400, detail="Only .xlsx, .xls, .csv files allowed")
     
-    content = await file.read()
+    content = await read_capped(file, MAX_UPLOAD_BYTES)
     try:
         file_id = save_uploaded_file(content, file.filename)
     except ValueError as e:

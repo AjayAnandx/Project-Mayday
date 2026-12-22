@@ -50,6 +50,25 @@ def test_occurrences_respect_count_and_until():
     assert occ2[-1].date().isoformat() == "2026-11-05"
 
 
+def test_old_daily_series_still_expands():
+    # anchored > 1000 days back: the old walk hit MAX_EXPANSION before the window and returned []
+    r = rec.normalize_rule({"freq": "daily"})
+    occ = rec.occurrences(dt("2020-01-01T07:00"), r, dt("2026-12-20T00:00"), dt("2026-12-21T23:59"))
+    assert occ == [dt("2026-12-20T07:00"), dt("2026-12-21T07:00")]
+
+
+def test_old_weekday_series_still_expands():
+    r = rec.normalize_rule({"freq": "weekdays"})
+    occ = rec.occurrences(dt("2019-01-07T09:00"), r, dt("2026-12-19T00:00"), dt("2026-12-22T23:59"))  # Sat..Tue
+    assert [o.date().isoformat() for o in occ] == ["2026-12-21", "2026-12-22"]
+
+
+def test_monthly_without_bymonthday_does_not_drift():
+    r = rec.normalize_rule({"freq": "monthly"})
+    occ = rec.occurrences(dt("2026-01-31T08:00"), r, dt("2026-01-01T00:00"), dt("2026-04-30T23:59"))
+    assert [o.day for o in occ] == [31, 28, 31, 30]
+
+
 def test_occurrences_expand_before_range_filter():
     # series anchored long before the window still yields in-window instances
     r = rec.normalize_rule({"freq": "weekly"})

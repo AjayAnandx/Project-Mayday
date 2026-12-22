@@ -214,13 +214,14 @@ class Scheduler:
             planner = self._planner()
             for alert in planner.pending_alerts():
                 n = build_planner_notification(alert)
+                # mark first: a failed save must not re-deliver (or re-draft) the same alert every minute
+                planner.mark_fired(alert["key"])
                 if alert["reason"] == "follow_up":
                     drafted = await asyncio.get_running_loop().run_in_executor(
                         None, _auto_draft_nudge, alert["item"]["id"])
                     if drafted:
                         n["body"] += " — a polite follow-up draft is waiting in Gmail for your approval."
                 self._deliver(n)
-                planner.mark_fired(alert["key"])
                 try:
                     from backend.brain.watch import note
                     note("planner", "planner_alert", f"{str(alert['reason']).replace('_', ' ')}: {alert['item'].get('title', '')}",
@@ -304,14 +305,16 @@ class Scheduler:
                     self._notify_gmail_message(account, m["id"],
                                                lambda mid: get_message(mid, fmt="metadata", account=account))
                 return
+            all_ok = True
             for rec in hist.get("history", []) or []:
                 for added in rec.get("messagesAdded", []) or []:
                     mid = (added.get("message", {}) or {}).get("id", "")
                     if not mid:
                         continue
-                    self._notify_gmail_message(account, mid,
-                                               lambda m, _a=account: get_message(m, fmt="metadata", account=_a))
-            if hist.get("historyId"):
+                    all_ok &= self._notify_gmail_message(account, mid,
+                                                         lambda m, _a=account: get_message(m, fmt="metadata", account=_a))
+            # a failed fetch keeps the old historyId, so the next sync retries it (seen ones are skipped)
+            if all_ok and hist.get("historyId"):
                 gmail_store.set_history_id(account, str(hist["historyId"]))
             self._mailbox_status(account, "ok")
         except NeedsOAuth as e:
@@ -337,16 +340,19 @@ class Scheduler:
             logger.debug("mailbox status not recorded: %s", e)
             return False
 
-    def _notify_gmail_message(self, account: str, message_id: str, fetch) -> None:
+    def _notify_gmail_message(self, account: str, message_id: str, fetch) -> bool:
+        """False only when the fetch failed (the caller then retries this message later)."""
         key = f"gmail:{account}:{message_id}"
         if key in self._seen_gmail:
-            return
-        self._seen_gmail.add(key)
+            return True
         try:
             meta = fetch(message_id)
         except Exception as e:
             logger.warning("Gmail metadata fetch failed for %s: %s", message_id, e)
-            return
+            return False
+        if len(self._seen_gmail) > 5000:   # in-memory only; old ids no longer come back from history
+            self._seen_gmail.clear()
+        self._seen_gmail.add(key)
         hdrs = {h.get("name", ""): h.get("value", "")
                 for h in ((meta.get("payload", {}) or {}).get("headers", []) or [])}
         frm, subject = hdrs.get("From", "?"), hdrs.get("Subject", "(no subject)")
@@ -358,7 +364,7 @@ class Scheduler:
                 on_email(account, message_id)
             except Exception as e:
                 logger.debug("watch hook failed: %s", e)
-            return
+            return True
         self.fire_notification("New Email", f"{frm}: {subject}",
                                category="email", action_page="chat")
         # Brain V3 P8: urgent-message signal (sender identity reduced to "known"/"unknown").
@@ -387,6 +393,7 @@ class Scheduler:
             on_email(account, message_id)
         except Exception as e:
             logger.debug("watch hook failed: %s", e)
+        return True
 
     async def _check_commute(self):
         """Commute guard: for events starting in ~15-45 min with a place-like
@@ -420,7 +427,9 @@ class Scheduler:
             loc = resolve_location() or {}
         except Exception:
             loc = {}
-        now = _utcnow()
+        from datetime import datetime as _dt
+        # planner event times are naive local wall-clock, so compare in local time, not UTC
+        now = _dt.now().replace(microsecond=0)
         window_end = now + timedelta(minutes=45)
         try:
             events = get_store().list_events(start_date=now.isoformat(),
@@ -433,7 +442,13 @@ class Scheduler:
             if key in self._seen_gmail:
                 continue
             start = ev.get("start_time", "")
-            if not start or start <= now.isoformat() or start > window_end.isoformat():
+            try:
+                start_dt = _dt.fromisoformat(start)
+            except (TypeError, ValueError):
+                continue
+            if start_dt.tzinfo is not None:
+                start_dt = start_dt.astimezone().replace(tzinfo=None)
+            if not (now < start_dt <= window_end):
                 continue
             text = f"{ev.get('title', '')} {ev.get('description', '')}".strip()
             dest = None
@@ -454,10 +469,6 @@ class Scheduler:
                 dur = best.get("duration_s")
                 if dur is None:
                     continue
-                from datetime import datetime as _dt
-                start_dt = _dt.fromisoformat(start)
-                if start_dt.tzinfo is None:
-                    start_dt = start_dt.replace(tzinfo=now.tzinfo)
                 leave_by = start_dt - timedelta(seconds=dur + 600)
                 if now >= leave_by:
                     self._seen_gmail.add(key)

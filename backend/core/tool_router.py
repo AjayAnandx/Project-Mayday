@@ -36,6 +36,7 @@ ESSENTIAL_TOOL_NAMES = frozenset({
     "web_search_advanced_exa", # filtered search
     "list_projects",           # project discovery
     "get_conversations",       # conversation lookup
+    "music_play",              # bare song titles ("X from Y") are not always classified as music
 })
 
 # Absolute provider ceiling (OpenAI/OpenRouter reject >128). Router default

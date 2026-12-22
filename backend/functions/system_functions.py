@@ -258,9 +258,11 @@ def copy_to_clipboard(text: str) -> str:
         return "Error: No text provided to copy."
     try:
         truncated = text[:10000]
+        # text goes in on stdin, never into the command line, so it cannot end the string and run code
         result = subprocess.run(
-            ["powershell", "-Command", f"Set-Clipboard -Value @'\n{truncated}\n'@"],
-            capture_output=True, text=True, timeout=10,
+            ["powershell", "-NoProfile", "-Command",
+             "[Console]::InputEncoding=[Text.Encoding]::UTF8; Set-Clipboard -Value ([Console]::In.ReadToEnd())"],
+            input=truncated, capture_output=True, text=True, encoding="utf-8", timeout=10,
         )
         if result.returncode == 0:
             char_count = len(truncated)
@@ -337,7 +339,6 @@ def get_active_window() -> str:
 _FILE_WHITELIST = [
     Path.home() / "Documents",
     Path.home() / "Desktop",
-    Path.cwd(),
 ]
 
 # Add projects_dir from config if configured
@@ -350,8 +351,11 @@ if _cfg_dir:
 
 
 def _is_path_allowed(path: Path) -> bool:
+    from backend.core import file_policy
     try:
         resolved = path.resolve()
+        if file_policy.is_protected(resolved):  # .env, .ssh, config.yaml, Mayday's own repo, system dirs
+            return False
         for allowed in _FILE_WHITELIST:
             try:
                 allowed_resolved = allowed.resolve()
@@ -386,7 +390,7 @@ def read_file(path: str) -> str:
     try:
         p = Path(path.strip())
         if not _is_path_allowed(p):
-            return f"Access denied: path '{path}' is not in allowed directories (Documents, Desktop, project root)."
+            return f"Access denied: path '{path}' is not in allowed directories (Documents, Desktop, projects)."
         if not p.exists():
             return f"File not found: {path}"
         if p.is_dir():
@@ -408,7 +412,7 @@ def read_file(path: str) -> str:
         return f"Error reading file: {e}"
 
 
-def write_file(path: str, content: str) -> str:
+def write_file(path: str, content: str, confirm: str | None = None) -> str:
     if not path or not path.strip():
         return "Error: No file path provided."
     if content is None:
@@ -416,7 +420,11 @@ def write_file(path: str, content: str) -> str:
     try:
         p = Path(path.strip())
         if not _is_path_allowed(p):
-            return f"Access denied: path '{path}' is not in allowed directories (Documents, Desktop, project root)."
+            return f"Access denied: path '{path}' is not in allowed directories (Documents, Desktop, projects)."
+        if p.exists():
+            from backend.core import file_confirm
+            if not file_confirm.consume(confirm, "overwrite", [str(p)]):
+                return file_confirm.request("overwrite", [str(p)], f"Overwrite existing file {p}?")
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
         size = p.stat().st_size
@@ -439,7 +447,7 @@ def append_file(path: str, content: str) -> str:
     try:
         p = Path(path.strip())
         if not _is_path_allowed(p):
-            return f"Access denied: path '{path}' is not in allowed directories (Documents, Desktop, project root)."
+            return f"Access denied: path '{path}' is not in allowed directories (Documents, Desktop, projects)."
         p.parent.mkdir(parents=True, exist_ok=True)
         existed = p.exists()
         with p.open("a", encoding="utf-8") as f:
@@ -463,7 +471,7 @@ def list_directory(path: str) -> str:
     try:
         p = Path(path.strip())
         if not _is_path_allowed(p):
-            return f"Access denied: path '{path}' is not in allowed directories (Documents, Desktop, project root)."
+            return f"Access denied: path '{path}' is not in allowed directories (Documents, Desktop, projects)."
         if not p.exists():
             return f"Path not found: {path}"
         if not p.is_dir():

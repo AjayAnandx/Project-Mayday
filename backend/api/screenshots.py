@@ -61,6 +61,8 @@ class ScreenshotStore:
         return None
 
     def delete_screenshot(self, filename: str) -> bool:
+        if not filename or os.path.basename(filename) != filename or filename in (".", ".."):
+            return False  # bare names only: "../x" or "C:/x" would delete outside the folder
         filepath = os.path.join(SCREENSHOTS_DIR, filename)
         with self._lock:
             self._index["screenshots"] = [s for s in self._index["screenshots"] if s["filename"] != filename]

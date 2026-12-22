@@ -6,7 +6,7 @@ export interface UiPayload {
 }
 
 export interface WsMessage {
-  type: 'message' | 'new_conversation' | 'load_conversation' | 'confirm_skill' | 'dismiss_skill' | 'music_command' | 'confirm_phase' | 'followup_opener'
+  type: 'message' | 'new_conversation' | 'load_conversation' | 'confirm_skill' | 'dismiss_skill' | 'music_command' | 'confirm_phase' | 'followup_opener' | 'followup_poll'
   phase?: string
   content?: string
   conversation_id?: string
@@ -44,6 +44,10 @@ export interface WsResponse {
   message?: string
   content?: string
   voice_content?: string
+  /** A check-in Mayday started on its own (prep / how-did-it-go): `speech` is its plain sentence for voice. */
+  proactive?: boolean
+  speech?: string
+  kind?: string
   /** token: a streamed delta (append to the live message) rather than a whole reply. */
   stream?: boolean
   name?: string

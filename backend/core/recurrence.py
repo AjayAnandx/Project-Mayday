@@ -86,17 +86,40 @@ def _within_limits(occ: datetime, index: int, rule: dict) -> bool:
     return True
 
 
+def pin_day(rule: dict | None, anchor: datetime | None) -> dict | None:
+    """Monthly rule with no bymonthday: fix it to the anchor's day, so Jan 31 -> Feb 28 -> Mar 31
+    instead of drifting to the 28th for good."""
+    if rule and anchor and rule.get("freq") == "monthly" and not rule.get("bymonthday"):
+        return {**rule, "bymonthday": anchor.day}
+    return rule
+
+
+def _fixed_step(rule: dict) -> timedelta | None:
+    """Period after which the pattern repeats exactly (daily / weekly), else None."""
+    n = rule.get("interval", 1)
+    return {"daily": timedelta(days=n), "weekly": timedelta(weeks=n)}.get(rule["freq"])
+
+
 def occurrences(anchor: datetime, rule: dict, start: datetime, end: datetime) -> list[datetime]:
     """All occurrences of a series anchored at `anchor` falling in [start, end]."""
+    rule = pin_day(rule, anchor)
     out: list[datetime] = []
     cur, i = anchor, 0
-    while cur <= end and i < MAX_EXPANSION:
+    step = _fixed_step(rule)
+    days = rule.get("byweekday")
+    # only when the anchor is itself on the pattern; else anchor + k weeks would add a stray day
+    if step and cur < start and rule.get("count") is None and (not days or cur.weekday() in days):
+        # jump whole periods instead of walking from an anchor years back (the walk hit the cap)
+        cur += ((start - cur) // step) * step
+    steps = 0
+    while cur <= end and steps < MAX_EXPANSION * 50 and len(out) < MAX_EXPANSION:
         if not _within_limits(cur, i, rule):
             break
         if cur >= start:
             out.append(cur)
         cur = next_occurrence(cur, rule)
         i += 1
+        steps += 1
     return out
 
 
@@ -114,7 +137,7 @@ def advance(due: datetime, rule: dict, completed_at: datetime | None = None,
     nxt = next_occurrence(base, rule)
     if rule.get("repeat_from") != "completion" and completed_at:
         guard = 0
-        while nxt.date() < completed_at.date() and guard < MAX_EXPANSION:
+        while nxt.date() < completed_at.date() and guard < MAX_EXPANSION * 50:
             nxt = next_occurrence(nxt, rule)
             guard += 1
     if not _within_limits(nxt, done_count + 1, rule):

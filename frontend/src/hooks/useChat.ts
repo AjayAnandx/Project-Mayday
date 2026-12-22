@@ -10,6 +10,8 @@ export interface ChatMessage {
   role: 'user' | 'assistant' | 'tool'
   content: string
   voice_content?: string
+  /** Mayday started this message itself (a check-in); voice mode speaks it. */
+  proactive?: boolean
   tool_name?: string
   image_url?: string
   ui?: UiPayload
@@ -56,6 +58,10 @@ export function useChat() {
   const [activeSkill, setActiveSkill] = useState<string | null>(null)
   const wsRef = useRef<ChatWebSocket | null>(null)
   const currentAssistantId = useRef<string | null>(null)
+  // Mid-session asking: Mayday may speak up only after the user has been idle for a while.
+  const lastActivityRef = useRef(Date.now())
+  const streamingRef = useRef(false)
+  streamingRef.current = streaming
 
   const addMessage = useCallback((msg: ChatMessage) => {
     setMessages((prev) => [...prev, msg])
@@ -103,14 +109,14 @@ export function useChat() {
   }, [])
 
   /** The exact text of a streamed call: replaces the live message (or adds one if nothing streamed). */
-  const finalizeAssistant = useCallback((text: string, voiceContent?: string) => {
+  const finalizeAssistant = useCallback((text: string, voiceContent?: string, proactive?: boolean) => {
     setMessages((prev) => {
       const last = prev[prev.length - 1]
       if (last?.role === 'assistant' && last.streaming) {
-        return [...prev.slice(0, -1), { ...last, content: text, voice_content: voiceContent, streaming: false }]
+        return [...prev.slice(0, -1), { ...last, content: text, voice_content: voiceContent, proactive, streaming: false }]
       }
       if (!text) return prev
-      return [...prev, { id: nextId(), role: 'assistant', content: text, voice_content: voiceContent }]
+      return [...prev, { id: nextId(), role: 'assistant', content: text, voice_content: voiceContent, proactive }]
     })
   }, [])
 
@@ -129,7 +135,7 @@ export function useChat() {
         break
       case 'final':
         setStreaming(true)
-        finalizeAssistant(data.content || '', data.voice_content)
+        finalizeAssistant(data.content || '', data.voice_content ?? data.speech, data.proactive)
         break
       case 'tool_call':
         addMessage({
@@ -194,6 +200,7 @@ export function useChat() {
 
   const addUserMessage = useCallback((text: string) => {
     if (!text.trim()) return
+    lastActivityRef.current = Date.now()
     addMessage({ id: nextId(), role: 'user', content: text })
   }, [addMessage])
 
@@ -223,9 +230,30 @@ export function useChat() {
     }
   }, [handleServerMessage])
 
+  // Mid-session asking ("did you prepare for tomorrow's exam?"): while the tab is visible and the user has
+  // been idle (no typing, clicks, voice) for IDLE_MS, ask the server every POLL_MS whether a question is due.
+  // The server decides (due, not in focus mode, not already asked); most polls return nothing.
+  useEffect(() => {
+    const IDLE_MS = 90_000
+    const POLL_MS = 5 * 60_000
+    const bump = () => { lastActivityRef.current = Date.now() }
+    const events = ['keydown', 'pointerdown', 'input']
+    events.forEach(e => window.addEventListener(e, bump, true))
+    const id = setInterval(() => {
+      if (document.visibilityState !== 'visible' || streamingRef.current) return
+      if (Date.now() - lastActivityRef.current < IDLE_MS) return
+      wsRef.current?.sendFollowupPoll()
+    }, POLL_MS)
+    return () => {
+      clearInterval(id)
+      events.forEach(e => window.removeEventListener(e, bump, true))
+    }
+  }, [])
+
   const sendMessage = useCallback(
     (text: string) => {
       if (!text.trim() || !wsRef.current) return
+      lastActivityRef.current = Date.now()
       addMessage({ id: nextId(), role: 'user', content: text })
       markUserSend(text.length)
       wsRef.current.send({ type: 'message', content: text })

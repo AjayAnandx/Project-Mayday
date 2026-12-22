@@ -172,8 +172,10 @@ def _followup_metrics(store, since: str) -> list[dict]:
     stopped = Counter(r["stop_reason"] for r in rows if r["state"] == "stopped" and r["stop_reason"])
     done = sum(1 for r in rows if r["state"] == "done")
     rate = _rate(answered, len(rows))
+    kinds = Counter(r.get("kind") or "after" for r in rows)
     return [_metric("followup_answered", "Follow-up openers answered", rate, "informational", None, "rate",
-                    f"{len(rows)} shown, {answered} answered, {ignored} ignored, {done} finished; "
+                    f"{len(rows)} shown" + (f" ({', '.join(f'{k} {v}' for k, v in sorted(kinds.items()))})" if len(kinds) > 1 else "")
+                    + f", {answered} answered, {ignored} ignored, {done} finished; "
                     f"stopped: {dict(stopped) or 'none'}", len(rows))]
 
 

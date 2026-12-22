@@ -195,7 +195,7 @@ def copy_to_project(doc: dict, project_id: str):
 
 def convert_md_to_pdf(md_path: str = "", output_path: str = "",
                       name: str = "", path: str = "", md_file: str = "") -> str:
-    from backend.core.md_to_pdf import convert_md_to_pdf as _convert
+    from backend.core.md_pdf import convert_md_file_to_pdf as _convert
 
     md_path = md_path or path or md_file
     if not md_path:

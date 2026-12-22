@@ -137,6 +137,13 @@ def _undo_link_contact(u: dict) -> None:
     contacts.unlink(u["hash"])
 
 
+def _exec_music_play_release(p: dict) -> dict:
+    """"Play it" on a new-release card. The payload goes back to the UI, which hands it to the player; the action
+    only resolves the release (nothing plays on the server). Sound never starts without this click."""
+    from backend.core.music_releases import play_payload
+    return play_payload(p["artist_id"], p["rkey"])
+
+
 def _exec_add_reminder(p: dict) -> dict:
     item = _planner().create_item(p["title"], kind="reminder", due_at=p["due_at"],
                                   source={"type": "brain", "why": p.get("why", "")[:200]})
@@ -317,10 +324,12 @@ ACTIONS: dict[str, dict] = {
                   "exec": _exec_fact_keep, "undo": lambda u: None},
     "link_contact": {"risk": 0.2, "reversible": True, "internal": True,
                      "exec": _exec_link_contact, "undo": _undo_link_contact},
+    "music_play_release": {"risk": 0.1, "reversible": True, "internal": True,
+                           "exec": _exec_music_play_release, "undo": lambda u: None},
     "prepare_note": {"risk": 0.05, "reversible": True, "internal": True,
                      "exec": _exec_note, "undo": lambda u: None},
 }
-NEVER_AUTONOMOUS = {"gmail_send", "gmail_reply_draft", "gmail_modify_mail", "payment", "booking", "delete", "message_new_contact", "link_contact"}
+NEVER_AUTONOMOUS = {"gmail_send", "gmail_reply_draft", "gmail_modify_mail", "payment", "booking", "delete", "message_new_contact", "link_contact", "music_play_release"}
 
 
 def execute(kind: str, payload: dict, *, mode: str, why: str, evidence: list[str]) -> dict:

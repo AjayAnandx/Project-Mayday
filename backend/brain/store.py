@@ -335,7 +335,8 @@ class BrainStore:
         return row
 
     def _rows(self, sql: str, args: tuple = ()) -> list[dict]:
-        return [dict(r) for r in self._conn.execute(sql, args).fetchall()]
+        with self._lock:
+            return [dict(r) for r in self._conn.execute(sql, args).fetchall()]
 
     def add_fact(self, *, subject_id: str | None, predicate: str, object: str, confidence: float,
                  quote: str, source_ref: str = "", sensitivity: str = "normal",

@@ -22,7 +22,8 @@ from backend.core import file_policy
 _LOCK = threading.Lock()
 _PENDING: dict[str, dict] = {}
 # No "confirm" here: phase approvals ask the user to "send confirm", which must not approve a file op.
-_YES = re.compile(r"^\s*(yes|yep|yeah|ok(ay)?|sure|go ahead|do it|approved?)\b", re.I)
+# The whole message must be the yes: "yes, and what's the weather?" answers something else.
+_YES = re.compile(r"^\s*(yes|yep|yeah|ok(ay)?|sure|go ahead|do it|approved?)\s*[.!]*\s*$", re.I)
 _CANCEL = re.compile(r"\b(cancel|no|stop|don'?t)\b", re.I)
 
 
@@ -83,7 +84,8 @@ def note_user_message(text: str, allow_bare_yes: bool = False) -> None:
             for pid in named:
                 _PENDING.pop(pid, None)
             return
-        ok = [pid for pid, v in _PENDING.items() if f"#{v['code']}" in t]
+        ok = [pid for pid, v in _PENDING.items()
+              if re.search(rf"\bconfirm file op {re.escape(pid)} #{re.escape(v['code'])}\b", t)]
         if not ok and allow_bare_yes and len(_PENDING) == 1 and _YES.match(t):
             ok = list(_PENDING)
         for pid in ok:

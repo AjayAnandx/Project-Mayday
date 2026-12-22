@@ -49,6 +49,7 @@ interface UseMusicPlayerReturn {
 }
 
 const HISTORY_URL = '/api/music/history'
+const EVENTS_URL = '/api/music/events'
 const PROXY_URL = (vid: string) => `/api/music/stream?video_id=${encodeURIComponent(vid)}`
 
 export function useMusicPlayer(): UseMusicPlayerReturn {
@@ -80,6 +81,9 @@ export function useMusicPlayer(): UseMusicPlayerReturn {
   useEffect(() => { currentIdxRef.current = currentIdx }, [currentIdx])
   useEffect(() => { queueRef.current = queue }, [queue])
 
+  // volume is read through a ref so moving the slider never changes attemptPlay/loadCurrent (which would reload the track)
+  const volumeRef = useRef(volume)
+  useEffect(() => { volumeRef.current = volume }, [volume])
   const currentTimeRef = useRef(currentTime)
   const isPlayingRef = useRef(isPlaying)
   useEffect(() => { currentTimeRef.current = currentTime }, [currentTime])
@@ -134,6 +138,18 @@ export function useMusicPlayer(): UseMusicPlayerReturn {
     } catch {}
   }, [])
 
+  // Taste signals: how each listen ended. `finished` on ended, `skipped` (with seconds played) when the next track
+  // starts before that. Fire-and-forget like postHistory; the backend uses early skips to lower an artist's score.
+  const listenRef = useRef<{ vid: string; source: string; sec: number; dur: number; done: boolean } | null>(null)
+  const postEvent = useCallback((l: { vid: string; source: string; sec: number; dur: number }, event: 'finished' | 'skipped') => {
+    try {
+      fetch(EVENTS_URL, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ video_id: l.vid, event, played_sec: l.sec, duration_sec: l.dur, source: l.source }),
+      }).catch(() => {})
+    } catch {}
+  }, [])
+
   const fetchStream = useCallback(async (video_id: string): Promise<{stream_url: string, is_audio_only?: boolean} | null> => {
     if (!video_id) return null
     try {
@@ -177,7 +193,7 @@ export function useMusicPlayer(): UseMusicPlayerReturn {
     setResolving(false)
     el.src = track.stream_url
     el.load()
-    el.volume = volume
+    el.volume = volumeRef.current
     const p = el.play()
     if (p) p.then(() => {
       setIsPlaying(true); setNeedsGesture(false); setPlayError(null)
@@ -191,7 +207,12 @@ export function useMusicPlayer(): UseMusicPlayerReturn {
         setIsPlaying(false)
       })
     postHistory(track)
-  }, [getInactiveElFor, postHistory, prefetchNext, volume])
+    const prev = listenRef.current
+    if (prev && !prev.done && prev.vid !== track.video_id && prev.sec > 0) postEvent(prev, 'skipped')
+    if (!prev || prev.vid !== track.video_id || prev.done) {
+      listenRef.current = { vid: track.video_id, source: (track as any).source === 'auto' ? 'auto' : 'user', sec: 0, dur: 0, done: false }
+    }
+  }, [getInactiveElFor, postHistory, postEvent, prefetchNext])
 
   const loadCurrent = useCallback(async (track: MusicTrack) => {
     // lazy resolve: queued radio/mood items arrive with empty stream_url — fetch just-in-time
@@ -264,9 +285,15 @@ export function useMusicPlayer(): UseMusicPlayerReturn {
   useEffect(() => {
     const attach = (el: HTMLMediaElement | null) => {
       if (!el) return () => {}
-      const onTime = () => setCurrentTime(el.currentTime)
+      const onTime = () => {
+        setCurrentTime(el.currentTime)
+        const l = listenRef.current
+        if (l && !l.done) { l.sec = el.currentTime; l.dur = el.duration || l.dur }
+      }
       const onDur = () => setDuration(el.duration || 0)
       const onEnded = () => {
+        const l = listenRef.current
+        if (l && !l.done) { l.done = true; postEvent(l, 'finished') }
         const idx = currentIdxRef.current
         const q = queueRef.current
         if (repeat && q.length === 1) { el.currentTime = 0; el.play().catch(()=>{}) ; return }
@@ -289,7 +316,7 @@ export function useMusicPlayer(): UseMusicPlayerReturn {
         fetch(`/api/music/next?${params.toString()}`).then(r=>r.json()).then(j=>{
           setResolving(false)
           if (j.track && j.track.video_id) {
-            const newTracks: MusicTrack[] = [j.track, ...(j.queue || [])]
+            const newTracks: MusicTrack[] = [j.track, ...(j.queue || [])].map((t: MusicTrack) => ({ ...t, source: 'auto' as const }))
             setQueue(prev=>[...prev, ...newTracks])
             // advance to first new track
             setTimeout(()=> setCurrentIdx(idx+1), 50)
@@ -301,6 +328,8 @@ export function useMusicPlayer(): UseMusicPlayerReturn {
       const onPlay = () => { setIsPlaying(true); setNeedsGesture(false); setPlayError(null) }
       const onPause = () => setIsPlaying(false)
       const onError = () => {
+        // Clearing the idle element (removeAttribute('src') + load()) fires a harmless "no supported source" error; ignore it.
+        if (!el.getAttribute('src') && !el.currentSrc) return
         const code = (el.error as any)?.code
         const msg = el.error?.message || `Media error ${code || ''}`.trim()
         const src = (el as HTMLMediaElement).currentSrc || ''
@@ -384,7 +413,7 @@ export function useMusicPlayer(): UseMusicPlayerReturn {
     fetch(`/api/music/next?${params.toString()}`).then(r=>r.json()).then(j=>{
       setResolving(false)
       if (j.track && j.track.video_id) {
-        const newTracks: MusicTrack[] = [j.track, ...(j.queue || [])]
+        const newTracks: MusicTrack[] = [j.track, ...(j.queue || [])].map((t: MusicTrack) => ({ ...t, source: 'auto' as const }))
         setQueue(prev=>[...prev, ...newTracks])
         setTimeout(()=> setCurrentIdx(idx+1), 50)
       }
@@ -823,7 +852,9 @@ export function useMusicPlayer(): UseMusicPlayerReturn {
         setTimeout(() => popoutVideo(t2), 100)
         return
       }
-      setQueue(prev => [...prev, track]); return
+      const batch = [track, ...q.filter((x: any) => x?.kind !== 'video')]
+      if (queueRef.current.length === 0 || currentIdxRef.current < 0) { setQueue(batch); setCurrentIdx(0); return }
+      setQueue(prev => [...prev, ...batch]); return
     }
     if ((action === 'play' || action === 'playing') && track) {
       // queue may contain mixed kinds from backend — strip video tracks from the bar queue

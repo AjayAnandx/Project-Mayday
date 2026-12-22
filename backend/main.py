@@ -1,6 +1,7 @@
 import logging
 import os
 import asyncio
+import re
 
 from contextlib import asynccontextmanager
 
@@ -101,14 +102,47 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Mayday Backend", version="1.0.0", lifespan=lifespan)
 
+ALLOWED_ORIGINS = ["http://localhost:5173", "http://localhost:5174", "http://localhost:8771",
+                   "http://localhost:8772", "file://"]
+ALLOWED_ORIGIN_RE = r"http://(100\.\d+\.\d+\.\d+:\d+|.*\.ts\.net(?::\d+)?)"
+
+
+def origin_allowed(origin: str | None) -> bool:
+    """No Origin = not a browser page (curl, Electron main, Telegram worker): allowed.
+    A browser always sends Origin on WebSocket upgrades and on POST/PUT/DELETE, so this
+    blocks other websites (CSRF, DNS rebinding) from driving the local API."""
+    return not origin or origin in ALLOWED_ORIGINS or bool(re.fullmatch(ALLOWED_ORIGIN_RE, origin))
+
+
+class OriginGuard:
+    """CORS only hides responses and never covers WebSockets; this refuses the request itself."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            origin = dict(scope.get("headers") or []).get(b"origin")
+            if not origin_allowed(origin.decode("latin-1") if origin else None):
+                if scope["type"] == "websocket":
+                    await send({"type": "websocket.close", "code": 1008})
+                else:
+                    await send({"type": "http.response.start", "status": 403,
+                                "headers": [(b"content-type", b"text/plain")]})
+                    await send({"type": "http.response.body", "body": b"Forbidden origin"})
+                return
+        await self.app(scope, receive, send)
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://localhost:5174", "http://localhost:8771", "file://"],
-    allow_origin_regex=r"http://(100\.\d+\.\d+\.\d+:\d+|.*\.ts\.net(?::\d+)?)",
+    allow_origins=ALLOWED_ORIGINS,
+    allow_origin_regex=ALLOWED_ORIGIN_RE,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(OriginGuard)  # added last = runs first
 
 app.include_router(planner_api.router)
 app.include_router(todos.router)

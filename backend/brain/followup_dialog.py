@@ -25,7 +25,12 @@ STAGES = {
     "presentation": ["how_was_it", "hard_parts", "wrap_up"],
     "appointment": ["how_was_it", "wrap_up"],
 }
+PREP_LADDER = ["prep_check", "offer_help"]
+GAP_LADDER = ["gap_ask"]
 STAGE_HINTS = {
+    "prep_check": "ask whether they have had a chance to prepare, and whether they would like your help",
+    "offer_help": ("react to what they told you in one short sentence, then offer concrete help in ONE question "
+                   "(a revision plan, practice questions, or blocking study time). Say what you would do"),
     "how_was_it": "ask how it went (was it easy or tough?)",
     "which_paper": "ask which paper/subject it was and what they wrote about",
     "hard_parts": "ask which part was hardest, or which questions they're unsure about",
@@ -37,6 +42,7 @@ STAGE_HINTS = {
                "you are). Never claim to be certain"),
     "wrap_up": "ask if there's anything they want to plan next (revision, the next exam, a break)",
 }
+PREP_CHIPS = ["I'm ready", "Could use help", "Not yet"]
 CHIPS = {
     "how_was_it": ["It was easy", "It was tough", "Mixed, some good some bad", "Not now"],
     "offer_crosscheck": ["Yes, let's check", "Maybe later", "No thanks"],
@@ -96,7 +102,11 @@ def mentions_thread(row: dict, text: str) -> bool:
     return bool(pat) and bool(re.search(rf"\b(?:{pat})\b", text or "", re.I))
 
 
-def stages_for(topic: str) -> list[str]:
+def stages_for(topic: str, kind: str = "after") -> list[str]:
+    if kind == "prep":
+        return PREP_LADDER
+    if kind == "gap":
+        return GAP_LADDER
     return STAGES.get(topic, STAGES["appointment"])
 
 
@@ -115,8 +125,104 @@ def _clean_line(s: str) -> str:
     return s[:280]
 
 
-def compose_opener(row: dict, llm=None) -> tuple[str, str]:
+def _when(row: dict, now=None) -> str:
+    from datetime import datetime
+    start = fu._parse(row.get("event_start"))
+    if not start:
+        return "soon"
+    days = (start.date() - (now or datetime.now()).date()).days
+    return "today" if days <= 0 else "tomorrow" if days == 1 else f"on {start.strftime('%A')}"
+
+
+def prep_context(row: dict) -> dict:
+    """What Mayday already knows about this upcoming event. ``known`` decides which question is asked:
+    known -> "did you prepare?", unknown -> "what's the exam?"."""
+    subject = row.get("subject") or fu.prep_hint(row)
+    facts = fu.facts_of(row)
+    return {"subject": subject, "facts": facts, "known": bool(subject or facts)}
+
+
+def fallback_prep_opener(row: dict, ctx: dict, now=None) -> str:
+    topic, when = row["topic"], _when(row, now)
+    subj = f" {ctx['subject']}" if ctx["subject"] else ""
+    if not ctx["known"]:
+        return f"Hey, what's the {topic} you have {when}?"
+    if topic == "appointment":
+        return f"Hey, your{subj} appointment is {when}. Anything you want to get ready for it?"
+    return f"Hey, your{subj} {topic} is {when}. Did you get to prepare? Want me to help?"
+
+
+_TONE = {"exam": "calm and encouraging", "interview": "calm and encouraging", "presentation": "supportive",
+         "appointment": "light"}
+
+
+def compose_prep_opener(row: dict, llm=None, now=None) -> tuple[str, str]:
+    ctx = prep_context(row)
+    text = fallback_prep_opener(row, ctx, now)
+    if llm is not None and fu.settings()["cloud_worker"]:
+        try:
+            from backend.memory.sensitivity import redact
+            what = f"{ctx['subject'] + ' ' if ctx['subject'] else ''}{row['topic']}"
+            ask = ("ask whether they have had a chance to prepare and offer your help"
+                   if ctx["known"] else f"ask what the {row['topic']} is for (the subject), nothing else")
+            prompt = (
+                "You are Mayday, a warm personal assistant who remembers what the user told you. Write ONE "
+                f"short, natural message (max 2 sentences). The user has a {what} {_when(row, now)}"
+                + (f" (they once said: \"{redact(row['source_text'])}\")" if row.get("source_text") else "")
+                + f". Tone: {_TONE.get(row['topic'], 'friendly')}. In that message {ask}. Sound like a friend, not "
+                "a survey: no lists, no emojis, exactly one question. Output only the message.")
+            resp = llm.chat(messages=[{"role": "user", "content": prompt}], stream=False, tools=[], temperature=0.4)
+            out, _ = llm.extract_response(resp)
+            out = _clean_line(out or "")
+            if 8 <= len(out) <= 280 and out.count("?") == 1:
+                text = out
+        except Exception as e:
+            logger.debug("prep opener LLM failed: %s", e)
+    return text, opener_program(row, text)
+
+
+def compose_gap_opener(row: dict, now=None) -> tuple[str, str]:
+    """One short question when a missing fact blocks something useful (the time of a dated event)."""
+    text = f"Quick one: what time is \"{row['subject']}\" {_when(row, now)}? I'd like to fit it into your day."
+    return text, opener_program(row, text)
+
+
+_CLOCK = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?(?!\d)", re.I)
+
+
+def parse_clock(text: str) -> str | None:
+    """'3pm', 'at 15:30', '10 am', '2' -> 'HH:MM'. A bare 1-7 means pm (nobody meets at 2 am)."""
+    t = (text or "").strip()
+    m = _CLOCK.search(t)
+    if not m or (not m.group(2) and not m.group(3) and len(_words(t)) > 3):
+        return None   # a lone number inside a sentence is not a time
+    h, mi, ap = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or "").lower().replace(".", "")
+    if ap == "pm" and h < 12:
+        h += 12
+    elif ap == "am" and h == 12:
+        h = 0
+    elif not ap and 1 <= h <= 7:
+        h += 12
+    return f"{h:02d}:{mi:02d}" if 0 <= h < 24 and 0 <= mi < 60 else None
+
+
+def analyse_gap_reply(row: dict, text: str) -> dict:
+    base = {"engagement": "medium", "wants_to_stop": False, "topic_changed": False, "sentiment": "neutral",
+            "facts": {}, "confident": True}
+    if _STOP.search(text or ""):
+        return {**base, "engagement": "off", "wants_to_stop": True}
+    clock = parse_clock(text)
+    if clock:
+        return {**base, "engagement": "high", "facts": {"time": clock}}
+    return {**base, "engagement": "low"}
+
+
+def compose_opener(row: dict, llm=None, now=None) -> tuple[str, str]:
     """(plain text, OpenUI program). Model-written when allowed and available, else a warm template."""
+    if row.get("kind") == "gap":
+        return compose_gap_opener(row, now)
+    if row.get("kind") == "prep":
+        return compose_prep_opener(row, llm, now)
     text = fallback_opener(row)
     if llm is not None and fu.settings()["cloud_worker"]:
         try:
@@ -144,7 +250,12 @@ def opener_program(row: dict, text: str) -> str:
     from backend.core.openui_builder import Spec
     spec = Spec()
     kids = [spec.text(text)]
-    chips = CHIPS.get(row.get("stage") or "how_was_it")
+    if row.get("kind") == "gap":
+        chips = ["Not now"]
+    elif row.get("kind") == "prep":
+        chips = PREP_CHIPS if prep_context(row)["known"] else ["Not now"]
+    else:
+        chips = CHIPS.get(row.get("stage") or "how_was_it")
     if chips:
         kids.append(spec.add("QuickReplies", chips))
     return spec.build(kids)
@@ -200,8 +311,100 @@ def _parse_json(content: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+_READY = re.compile(r"\b(i'?m ready|i am ready|ready|prepared|all set|well prepared|revised everything|"
+                    r"done studying|confident|covered everything)\b", re.I)
+_NOT_READY = re.compile(r"\b(not (yet|ready|prepared|started)|haven'?t (started|studied|prepared|revised|begun)|"
+                        r"nothing (yet|done)|barely|not at all)\b", re.I)
+_PARTIAL = re.compile(r"\b(some|a bit|partly|partially|half|a little|halfway|not fully|still (need|have|left)|"
+                      r"mostly|almost)\b", re.I)
+_HELP = re.compile(r"\b(help|could use|need (some |a )?hand|quiz me|revision plan|study plan)\b", re.I)
+_SUBJ_STOP = {"it's", "its", "it", "is", "the", "my", "a", "an", "exam", "exams", "test", "tests", "paper", "for",
+              "about", "on", "of", "just", "um", "uh", "well", "oh", "so", "i", "have", "has", "got", "tomorrow",
+              "today", "tonight", "final", "finals", "mid", "term", "monday", "tuesday", "wednesday", "thursday",
+              "friday", "saturday", "sunday", "and", "it'll", "that's", "thats", "that", "this", "its", "yes",
+              "yeah", "yep", "no", "nope", "ok", "okay", "please", "thanks"}
+
+
+def _subject_from(text: str) -> str:
+    words = [w for w in re.sub(r"[^a-z0-9 +#.\-']", " ", (text or "").lower()).split() if w not in _SUBJ_STOP]
+    return " ".join(words) if 1 <= len(words) <= 3 else ""
+
+
+def analyse_prep_reply(row: dict, text: str, llm=None) -> dict:
+    """Reply to "did you prepare?" / "what's the exam?": subject, how prepared, whether they want help."""
+    t = text or ""
+    base = {"engagement": "medium", "wants_to_stop": False, "topic_changed": False, "sentiment": "neutral",
+            "facts": {}, "confident": False}
+    stage = row.get("stage")
+    if stage == "offer_help" and not _HARD_STOP.search(t):
+        if _DECLINE.search(t):
+            return {**base, "facts": {"wants_help": "no"}, "confident": True}
+        if _ACCEPT.search(t) or _HELP.search(t):
+            return {**base, "engagement": "high", "facts": {"wants_help": "yes"}, "confident": True}
+    if _STOP.search(t):
+        return {**base, "engagement": "off", "wants_to_stop": True, "confident": True}
+    words = _words(t)
+    if not words or (len(words) <= 2 and all(w in _LOW for w in words)):
+        return {**base, "engagement": "low", "confident": True}
+    if _REQUEST.search(t) and not _ON_TOPIC.search(t):
+        return {**base, "engagement": "low", "topic_changed": True, "confident": True}
+    facts: dict = {}
+    if _NOT_READY.search(t):
+        facts["prep_state"] = "not_started"
+    elif _PARTIAL.search(t):
+        facts["prep_state"] = "partial"
+    elif _READY.search(t):
+        facts["prep_state"] = "ready"
+    if _HELP.search(t):
+        facts["wants_help"] = "yes"
+    if not row.get("subject") and "prep_state" not in facts and "wants_help" not in facts:
+        subj = _subject_from(t)
+        if subj:
+            facts["subject"] = subj
+    out = {**base, "facts": facts, "engagement": "high" if len(words) >= 12 else "medium",
+           "confident": bool(facts)}
+    if out["confident"] or llm is None or not fu.settings()["cloud_worker"]:
+        return out
+    try:
+        from backend.memory.sensitivity import redact
+        prompt = (
+            f"A user is replying to a friendly question about their upcoming {row['topic']}"
+            f"{' (' + row['subject'] + ')' if row.get('subject') else ''}. The question was about: "
+            f"{STAGE_HINTS.get(stage, 'how prepared they are')}.\nUser reply: \"{redact(t)[:600]}\"\n\n"
+            "Return ONLY JSON: {\"engagement\": \"high|medium|low|off\", \"wants_to_stop\": bool, "
+            "\"topic_changed\": bool, \"facts\": {\"subject\": \"\", \"prep_state\": "
+            "\"ready|partial|not_started|\", \"weak_parts\": \"\", \"wants_help\": \"yes|no|\"}}. "
+            "subject only if they name what the event is for. Do not invent facts.")
+        resp = llm.chat(messages=[{"role": "user", "content": prompt}], stream=False, tools=[], temperature=0)
+        content, _ = llm.extract_response(resp)
+        data = _parse_json(content or "")
+    except Exception as e:
+        logger.debug("analyse_prep_reply LLM failed: %s", e)
+        return out
+    if not data:
+        return out
+    eng = str(data.get("engagement", "")).lower()
+    if eng in fu.ENGAGEMENT:
+        out["engagement"] = eng
+    out["wants_to_stop"] = bool(data.get("wants_to_stop") is True)
+    out["topic_changed"] = bool(data.get("topic_changed") is True)
+    for k, v in (data.get("facts") or {}).items():
+        if isinstance(v, str) and v.strip() and k in ("subject", "weak_parts", "prep_state", "wants_help"):
+            if k == "prep_state" and v not in ("ready", "partial", "not_started"):
+                continue
+            if k == "wants_help" and v not in ("yes", "no"):
+                continue
+            facts[k] = v.strip()[:80]
+    out["facts"], out["confident"] = facts, True
+    return out
+
+
 def analyse_reply(row: dict, text: str, llm=None) -> dict:
     """Engagement + facts for one user reply. Never raises."""
+    if row.get("kind") == "prep":
+        return analyse_prep_reply(row, text, llm)
+    if row.get("kind") == "gap":
+        return analyse_gap_reply(row, text)
     if _UPLOADED.search(text or ""):
         # the chat's attach button sends this when the user shares the paper (PDF or photos): that IS the
         # answer to the cross-check offer, whatever stage we were at
@@ -266,8 +469,16 @@ def _satisfied(stage: str, facts: dict) -> bool:
 
 def plan_next(row: dict, analysis: dict) -> tuple[str | None, bool]:
     """(stage to ask next, finished). Never repeats a stage, never skips more than answered ones."""
-    ladder = stages_for(row["topic"])
+    ladder = stages_for(row["topic"], row.get("kind") or "after")
     facts = {**fu.facts_of(row), **(analysis.get("facts") or {})}
+    if row.get("kind") == "gap":
+        return None, True
+    if row.get("kind") == "prep":
+        if row["stage"] != "prep_check":
+            return None, True
+        if facts.get("wants_help") in ("yes", "no") or facts.get("prep_state") == "ready":
+            return None, True       # they asked for help (help now) / declined / are ready (wish them luck)
+        return "offer_help", False
     try:
         i = ladder.index(row["stage"])
     except ValueError:
@@ -299,6 +510,20 @@ def guidance(row: dict, mode: str, next_stage: str | None = None, facts: dict | 
     known = ", ".join(f"{k}: {v}" for k, v in (facts or {}).items() if v)
     base = (f"\n\n### FOLLOW-UP IN PROGRESS ({what})\nYou are in a friendly check-in with the user about their {what}. "
             + (f"What you know so far: {known}. " if known else ""))
+    if mode == "finish" and row.get("kind") == "gap":
+        got = (facts or {}).get("time")
+        return base + (f"They told you the time ({got}) and it is now on their Planner: confirm in ONE short sentence, "
+                       "no question." if got else "They did not give a time: say that is fine in one short line, "
+                       "no question, and do not ask again.")
+    if mode == "finish" and row.get("kind") == "prep":
+        if (facts or {}).get("wants_help") == "yes":
+            return base + (
+                "They want your help preparing. Acknowledge in one short sentence, then ask for what you need "
+                "to be useful (topics, how much time they have) in ONE question, or, if you already know enough, "
+                "start right away with a short plan or a few practice questions. Adding tasks or study blocks to "
+                "their Planner is a change to their data: describe it and do it only after they say yes.")
+        return base + ("This is the end of the check-in: respond warmly in one or two sentences (wish them luck "
+                       "if it is soon), with NO question about the topic, and let them lead.")
     if mode == "finish":
         return base + ("This is the end of the check-in: respond warmly to what they said in one or two sentences, "
                        "with NO question about the topic, and let them lead.")

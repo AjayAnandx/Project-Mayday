@@ -30,6 +30,24 @@ BLOCKED_PATTERNS = [
     re.compile(r"exec\s*\("),
 ]
 
+_SHELL_META = re.compile(r"[&|;<>`^%]|\$\(|\r|\n")
+
+
+def needs_approval(command: str) -> bool:
+    """True unless `command` is one plain allowlisted program call (no chaining, pipes,
+    redirects or variable expansion). Unlisted commands need the user's OK, so text the
+    model read on a web page or in an email cannot run arbitrary shell on its own.
+    shortcut: python/node scripts the project contains still run unasked; the taint gate
+    (mail_taint) is what stops injected content from reaching sandbox tools."""
+    parts = command.strip().split()
+    if not parts or _SHELL_META.search(command) or any(p.search(command) for p in BLOCKED_PATTERNS):
+        return True
+    prog = Path(parts[0].strip("\"'")).name.lower()
+    for ext in (".exe", ".cmd", ".bat"):
+        prog = prog.removesuffix(ext)
+    return prog not in ALLOWED_COMMANDS
+
+
 _background_processes: dict[str, list[int]] = {}
 _global_lock = threading.Lock()
 _instances: dict[str, "ProjectRunner"] = {}
@@ -176,7 +194,8 @@ class ProjectRunner:
         if not p.is_absolute():
             p = self.project_dir / p
         p = p.resolve()
-        if not str(p).startswith(str(self.project_dir.resolve())):
+        # is_relative_to compares whole path parts, so "projects/foo-evil" is not inside "projects/foo"
+        if not p.is_relative_to(self.project_dir.resolve()):
             raise PermissionError(f"Path escape detected: {path}")
         return p
 

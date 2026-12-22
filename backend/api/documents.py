@@ -10,12 +10,23 @@ from backend.memory.knowledge_graph import get_graph
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+MAX_IMAGES = 30
+
+
+async def read_capped(file: UploadFile, limit: int = MAX_UPLOAD_BYTES) -> bytes:
+    """Read an upload, refusing it with 413 once it passes `limit` (never loads more than limit+1)."""
+    data = await file.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(status_code=413, detail=f"File too large (max {limit // (1024 * 1024)} MB)")
+    return data
+
 
 @router.post("", status_code=201)
 async def upload_document(file: UploadFile = File(...)):
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported")
-    file_bytes = await file.read()
+    file_bytes = await read_capped(file)
     if not file_bytes:
         raise HTTPException(status_code=400, detail="Empty file")
     store = get_pdf_store()
@@ -44,7 +55,9 @@ async def upload_images(files: list[UploadFile] = File(...), name: str = Form(""
     plus ``illegible`` (how many unreadable spots the model flagged)."""
     from backend.core import vision
 
-    raws = [await f.read() for f in files]
+    if len(files) > MAX_IMAGES:
+        raise HTTPException(status_code=413, detail=f"Too many photos (max {MAX_IMAGES})")
+    raws = [await read_capped(f, 20 * 1024 * 1024) for f in files]
     if not raws or not any(raws):
         raise HTTPException(status_code=400, detail="Empty file")
     loop = asyncio.get_running_loop()

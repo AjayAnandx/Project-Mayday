@@ -47,7 +47,17 @@ class MusicHistory:
         self._db = Database(self._path.with_suffix(".db"))
         c = self._db.conn
         c.executescript("CREATE TABLE IF NOT EXISTS music_plays(seq INTEGER PRIMARY KEY AUTOINCREMENT, doc TEXT NOT NULL);"
-                        "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);")
+                        "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);"
+                        # companion: playback events, the artists behind a song, watched artists, releases seen
+                        "CREATE TABLE IF NOT EXISTS music_events(id INTEGER PRIMARY KEY AUTOINCREMENT, video_id TEXT, "
+                        "event TEXT, played_sec REAL, duration_sec REAL, source TEXT, ts TEXT);"
+                        "CREATE INDEX IF NOT EXISTS idx_music_events_vid ON music_events(video_id);"
+                        "CREATE TABLE IF NOT EXISTS music_song_artists(video_id TEXT PRIMARY KEY, artists TEXT, resolved_at TEXT);"
+                        "CREATE TABLE IF NOT EXISTS music_artists(artist_id TEXT PRIMARY KEY, name TEXT, "
+                        "muted INTEGER DEFAULT 0, seeded_at TEXT, last_scan TEXT);"
+                        "CREATE TABLE IF NOT EXISTS music_seen(artist_id TEXT, rkey TEXT, title TEXT, kind TEXT, "
+                        "browse_id TEXT, year TEXT, first_seen TEXT, seed INTEGER DEFAULT 0, notified_at TEXT, "
+                        "PRIMARY KEY(artist_id, rkey));")
         if not c.execute("SELECT 1 FROM meta WHERE key='music_imported'").fetchone():
             plays = None
             if self._path.exists():
@@ -99,6 +109,33 @@ class MusicHistory:
             self._plays.append(entry)
             self._db.conn.execute("INSERT INTO music_plays(doc) VALUES (?)", (json.dumps(entry, ensure_ascii=False),))
             return entry
+
+    EVENTS = ("finished", "skipped")
+
+    def record_event(self, video_id: str, event: str, played_sec: float = 0, duration_sec: float = 0,
+                     source: str = "user") -> bool:
+        """A track ended (finished) or was left early (skipped). Unknown events are ignored."""
+        vid = (video_id or "").strip()
+        if not vid or event not in self.EVENTS:
+            return False
+        src = source if source in ("user", "auto") else "user"
+        with self._lock:
+            self._db.conn.execute(
+                "INSERT INTO music_events(video_id, event, played_sec, duration_sec, source, ts) VALUES (?,?,?,?,?,?)",
+                (vid, event, max(0.0, float(played_sec or 0)), max(0.0, float(duration_sec or 0)), src, _utcnow()))
+        return True
+
+    def query(self, sql: str, args: tuple = ()) -> list[dict]:
+        with self._lock:
+            return [dict(r) for r in self._db.conn.execute(sql, args).fetchall()]
+
+    def execute(self, sql: str, args: tuple = ()) -> None:
+        with self._lock:
+            self._db.conn.execute(sql, args)
+
+    def plays(self) -> list[dict]:
+        with self._lock:
+            return list(self._plays)
 
     def total_plays(self) -> int:
         with self._lock:

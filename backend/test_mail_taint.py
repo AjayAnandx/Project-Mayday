@@ -38,5 +38,5 @@ def test_every_safe_tool_exists():
 
 def test_chat_engine_gates_at_dispatch():
     src = open("backend/api/chat.py", encoding="utf-8").read()
-    assert "_taint and not _mt.allowed(fn_name)" in src
+    assert "_taint and not _mt.allowed(fn_name, web_only=not _mail)" in src
     assert src.count("_mt.filter_tools(") == 2

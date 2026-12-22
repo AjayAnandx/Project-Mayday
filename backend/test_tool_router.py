@@ -51,7 +51,7 @@ def test_todo_query_contains_todo_excludes_music_github():
     ordered = router.route_names(["basic", "todo"], set(),
                                  intent_name="todo", confidence=0.9)
     assert TODO_TOOL_NAMES.issubset(set(ordered))
-    assert "music_play" not in ordered
+    assert "music_discover" not in ordered   # music_play itself is an always-on essential
     assert "search_repositories" not in ordered
 
 

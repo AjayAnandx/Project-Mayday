@@ -195,7 +195,13 @@ class PlannerStore:
         if "priority" in out:
             out["priority"] = max(1, min(4, int(out["priority"] or 4)))
         if "recurrence" in out:
-            out["recurrence"] = rec.normalize_rule(out["recurrence"])
+            anchor = next((v for v in (out.get("start_at"), out.get("due_at"),
+                                       (existing or {}).get("start_at"), (existing or {}).get("due_at")) if v), None)
+            try:
+                anchor_dt = datetime.fromisoformat(anchor) if anchor else None
+            except (TypeError, ValueError):
+                anchor_dt = None
+            out["recurrence"] = rec.pin_day(rec.normalize_rule(out["recurrence"]), anchor_dt)
         if "tags" in out:
             tags = out["tags"] or []
             if isinstance(tags, str):
@@ -700,7 +706,8 @@ class PlannerStore:
             # 3) waiting-on follow-ups
             if kind == "waiting" and item.get("follow_up_at"):
                 fu, _ = parse_time(item["follow_up_at"])
-                if fu <= now:
+                # lower bound: once its fired key is pruned (FIRED_RETENTION) it must not fire again
+                if now - FIRED_RETENTION + timedelta(days=1) <= fu <= now:
                     out.append(self._alert(item, f"{item['id']}|followup|{item['follow_up_at']}", "follow_up"))
             # 4) snoozes
             if item.get("snoozed_until"):

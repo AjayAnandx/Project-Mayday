@@ -409,5 +409,18 @@ export function useRealtimeVoice({ onWorkerEvent, onUserTranscript }: UseRealtim
     }
   }, [teardown])
 
-  return { state, interimText, micPermission, status, statusError, isSupported, start, stop }
+  /** Have the voice say something Mayday started on its own (a check-in), in its own natural words. */
+  const say = useCallback((text: string) => {
+    if (!text.trim()) return
+    sendControl({
+      type: 'conversation.item.create',
+      item: {
+        type: 'message', role: 'user',
+        content: [{ type: 'input_text', text: `[Mayday check-in. Say this to the user now, warmly and briefly, in your own words, and wait for their answer. Say nothing else: "${text}"]` }],
+      },
+    })
+    sendControl({ type: 'response.create' })
+  }, [sendControl])
+
+  return { state, interimText, micPermission, status, statusError, isSupported, start, stop, say }
 }

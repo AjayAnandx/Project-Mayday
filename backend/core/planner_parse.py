@@ -158,7 +158,8 @@ def parse_quick_add(text: str, now: datetime | None = None) -> dict:
                 h += 12
             if ap == "am" and h == 12:
                 h = 0
-            hm = (h, mi)
+            if int(m.group(1)) <= 24 and mi < 60:  # "99:99" is not a time (used to crash quick-add)
+                hm = (h, mi)
     hm = hm or out.pop("_default_time", None)
     out.pop("_default_time", None)
 

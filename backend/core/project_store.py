@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -42,6 +43,7 @@ ARTIFACT_THRESHOLD = 2000
 CHECKPOINT_STALE_HOURS = 24
 LOG_ROTATE_LINES = 10000
 LOG_KEEP_LINES = 5000
+_EVENT_LOG_LOCK = threading.Lock()
 TRUST_CACHE_TTL = 5.0  # seconds
 
 # ---------------------------------------------------------------------------
@@ -225,31 +227,24 @@ class ProjectStore:
             log_path = self._event_log_path(folder)
             log_path.parent.mkdir(parents=True, exist_ok=True)
             event = {"event_type": event_type, "timestamp": _utcnow(), **payload}
-            with log_path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(event, ensure_ascii=False) + "\n")
-            # Rec 6: log rotation — keep task_events.log bounded
-            try:
-                # cheap line count via file size heuristic; full count only when large
-                if log_path.stat().st_size > 512 * 1024:  # >512 KB, check lines
-                    # count quickly; if over threshold, rotate
-                    with log_path.open("r", encoding="utf-8") as rf:
-                        # fast count by iterating
-                        lines = sum(1 for _ in rf)
-                    if lines > LOG_ROTATE_LINES:
-                        # snapshot current projects entry then trim log to last LOG_KEEP_LINES
-                        with log_path.open("r", encoding="utf-8") as rf:
-                            all_lines = rf.read().splitlines()
-                        keep = all_lines[-LOG_KEEP_LINES:]
-                        # write trimmed + also snapshot to .1 archived log
-                        archive = log_path.with_suffix(".log.1")
-                        try:
-                            archive.write_text("\n".join(all_lines[:-LOG_KEEP_LINES]) + "\n", encoding="utf-8")
-                        except Exception:
-                            pass
-                        log_path.write_text("\n".join(keep) + "\n", encoding="utf-8")
-                        logger.info("Rotated task_events.log for %s: %d -> %d lines", folder, lines, len(keep))
-            except Exception as e:
-                logger.debug("Log rotation check failed for %s: %s", folder, e)
+            with _EVENT_LOG_LOCK:  # append and rotate must not interleave across threads
+                with log_path.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(event, ensure_ascii=False) + "\n")
+                # Rec 6: log rotation — keep task_events.log bounded
+                try:
+                    if log_path.stat().st_size > 512 * 1024:  # cheap size check before counting lines
+                        all_lines = log_path.read_text(encoding="utf-8").splitlines()
+                        if len(all_lines) > LOG_ROTATE_LINES:
+                            keep = all_lines[-LOG_KEEP_LINES:]
+                            # append (not overwrite) so earlier archives survive; if this raises we do not trim
+                            with log_path.with_suffix(".log.1").open("a", encoding="utf-8") as af:
+                                af.write("\n".join(all_lines[:-LOG_KEEP_LINES]) + "\n")
+                            tmp = log_path.with_suffix(".log.tmp")
+                            tmp.write_text("\n".join(keep) + "\n", encoding="utf-8")
+                            os.replace(tmp, log_path)  # atomic: a crash leaves the old or the new log, never half
+                            logger.info("Rotated task_events.log for %s: %d -> %d lines", folder, len(all_lines), len(keep))
+                except Exception as e:
+                    logger.warning("Log rotation failed for %s: %s", folder, e)
         except Exception as e:
             logger.warning("Failed to append event %s for folder %s: %s", event_type, folder, e)
 

@@ -247,6 +247,12 @@ brain:
     quiet_hours: "22:00-07:00"   # never open a check-in in this window ("" = no quiet hours)
     reply_window_hours: 18  # an unanswered opener counts as ignored after this; re-asked once, then dropped
     cloud_worker: true      # false = heuristics only, no model call reads the user's replies
+    prep_enabled: true      # BEFORE an exam/interview: "did you prepare?" (or "what's the exam?" when the subject is unknown)
+    prep_lead_hours: 30     # ask this long before the event (= the evening before); never sooner than prep_min_delay_hours from now
+    prep_min_delay_hours: 2
+    max_per_day: 2          # at most this many check-ins of any kind per day (0 = no cap)
+    midsession_enabled: true  # also ask while the user is in a conversation but idle (the app polls every 5 min after 90 s idle)
+    speak: true             # mark check-ins so voice mode reads them aloud
   timing:
     focus_minutes: 20       # one work category for this long = deep focus
     focus_share: 0.75

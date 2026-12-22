@@ -66,6 +66,12 @@ export class ChatWebSocket {
     this.send({ type: 'followup_opener' })
   }
 
+  /** The user has been idle a while: ask the server whether a question is due now (prep / how did it go).
+   *  Answers like the opener: an ordinary assistant message, or nothing. */
+  sendFollowupPoll() {
+    this.send({ type: 'followup_poll' })
+  }
+
   sendConfirmPhase(phase: string) {
     this.send({ type: 'confirm_phase', phase })
   }

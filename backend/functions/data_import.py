@@ -121,10 +121,12 @@ def import_data(file_id: str, sheet_name: str | None = None, header_row: int = 0
     if not uploads_dir.is_absolute():
         uploads_dir = Path(__file__).resolve().parent.parent.parent / uploads_dir
     
+    if not file_id or Path(file_id).name != file_id or file_id in (".", ".."):
+        return {"error": f"Invalid file_id: {file_id}"}  # bare upload names only, no ../ or drive paths
     file_path = uploads_dir / file_id
     if not file_path.exists():
         return {"error": f"File not found: {file_id}"}
-    
+
     try:
         if file_path.suffix.lower() in (".xlsx", ".xls"):
             df = pd.read_excel(file_path, sheet_name=sheet_name or 0, header=header_row)

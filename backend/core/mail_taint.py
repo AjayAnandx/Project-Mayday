@@ -11,8 +11,17 @@ one of the 60+ built-in and MCP tools.
 from __future__ import annotations
 
 MAIL_READ_TOOLS = frozenset({"gmail_list", "gmail_read", "gmail_search", "gmail_thread"})
+# Tools that put text from the open web into the context. They taint the rest of their own turn only
+# (mail taints every turn while it is in history); while only web-tainted, more web reads stay allowed.
+# shortcut: an injected page stays in history for later turns, which are not gated; extend if that bites.
+WEB_READ_TOOLS = frozenset({
+    "web_search_and_fetch", "extract_data_from_sources", "capture_page_screenshot",
+    "check_element_sandbox", "visual_diff_sandbox",
+    "web_search_exa", "web_fetch_exa", "web_search_advanced_exa", "fetch",
+    "Playwright_navigate", "Playwright_screenshot", "Playwright_get_visible_html", "Playwright_get_visible_text",
+})
 # query_operations / unified_search / the "Recent operations" prompt block hide email subjects instead of tainting
-TAINT_SOURCES = MAIL_READ_TOOLS
+TAINT_SOURCES = MAIL_READ_TOOLS | WEB_READ_TOOLS
 
 SAFE_WHILE_TAINTED = MAIL_READ_TOOLS | frozenset({
     # drafts are never sent from here; the user reviews them in Gmail or the tray
@@ -26,7 +35,7 @@ SAFE_WHILE_TAINTED = MAIL_READ_TOOLS | frozenset({
     "query_operations", "unified_search", "set_status", "ask_user", "record_answer", "tool_search",
 })
 
-REFUSAL = ("Blocked: this conversation contains email text, so tools that reach outside Mayday are switched off for "
+REFUSAL = ("Blocked: this conversation contains email or web text, so tools that reach outside Mayday are switched off for "
            "this turn (prompt-injection protection). Tell the user what you would do and let them ask in a new message.")
 
 
@@ -41,12 +50,13 @@ def _names(msg: dict) -> list[str]:
 def tainted(messages) -> bool:
     """True when an assistant message in the context called a mail-reading tool, so its result is in the context too.
     History is replayed, so a mail read in an earlier turn still taints this one while it is in the window."""
-    return any(n in TAINT_SOURCES for m in messages or [] if isinstance(m, dict) for n in _names(m))
+    return any(n in MAIL_READ_TOOLS for m in messages or [] if isinstance(m, dict) for n in _names(m))
 
 
-def allowed(name: str) -> bool:
-    return name in SAFE_WHILE_TAINTED
+def allowed(name: str, web_only: bool = False) -> bool:
+    """web_only: the taint came from web reads alone, so further web reads may run too."""
+    return name in SAFE_WHILE_TAINTED or (web_only and name in WEB_READ_TOOLS)
 
 
-def filter_tools(tools: list[dict]) -> list[dict]:
-    return [t for t in tools if allowed(((t or {}).get("function") or {}).get("name", ""))]
+def filter_tools(tools: list[dict], web_only: bool = False) -> list[dict]:
+    return [t for t in tools if allowed(((t or {}).get("function") or {}).get("name", ""), web_only)]

@@ -97,7 +97,16 @@ def goal_assist(now: datetime) -> list[dict]:
     return candidates(now)
 
 
-GENERATORS = [commitments_due, learned_review, friction, intent_prereqs, routine_due, goal_assist]
+def new_releases(now: datetime) -> list[dict]:
+    """Music companion: a new single/album from an artist behind your favourite and repeated songs. The scan itself
+    (YouTube Music calls) runs in the background; this only reads what it found."""
+    from backend.core import music_releases
+    music_releases.maybe_scan_async()
+    c = music_releases.next_candidate()
+    return [c] if c else []
+
+
+GENERATORS = [commitments_due, learned_review, friction, intent_prereqs, routine_due, goal_assist, new_releases]
 
 
 def run_all(now: datetime | None = None, force: bool = False, min_interval_s: int = 1800) -> list[dict]:

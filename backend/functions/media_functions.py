@@ -124,7 +124,7 @@ def play_song(artist: str = "", track: str = "", song: str = "", query: str = ""
                 break
         return play_favorites(count=15, shuffle=True, language=lang)
     if not q and not t:
-        return "Missing required parameter: provide track (song title) or query"
+        return "Which song should I play? Tell me a title or artist."
     # If q provided, search with query; else artist+track
     if q and not a and not t:
         res = _search(query=q, max_results=3)
@@ -261,13 +261,46 @@ def play_mood(mood: str = "", count: int = 15) -> str:
         return f"{summary}\n{music_json}"
 
 
-def queue_song(artist: str = "", track: str = "", song: str = "", query: str = "") -> str:
+def _queue_many(names: list) -> str:
+    tracks = []
+    for n in names[:10]:
+        res = _search(query=str(n).strip(), max_results=1) if str(n).strip() else {}
+        if res.get("tracks"):
+            tracks.append(_track_to_music(res["tracks"][0], ""))
+    if not tracks:
+        return "No songs found to queue"
+    payload = json.dumps({"music": {"action": "queue", "track": tracks[0], "queue": tracks[1:]}}, ensure_ascii=False)
+    return f"Queued {len(tracks)} songs: " + ", ".join(t["title"] for t in tracks) + f"\n{payload}"
+
+
+def _queue_artist(artist: str, count: int) -> str:
+    res = _search(query=f"{artist} songs", max_results=min(max(count, 1), 10) * 2)
+    seen, tracks = set(), []
+    for t in res.get("tracks") or []:
+        key = (t.get("title") or "").strip().lower()
+        if key and key not in seen:
+            seen.add(key)
+            tracks.append(_track_to_music(t, ""))
+        if len(tracks) >= count:
+            break
+    if not tracks:
+        return f"No songs found for '{artist}'"
+    payload = json.dumps({"music": {"action": "queue", "track": tracks[0], "queue": tracks[1:]}}, ensure_ascii=False)
+    return f"Queued {len(tracks)} songs by {artist}: " + ", ".join(t["title"] for t in tracks) + f"\n{payload}"
+
+
+def queue_song(artist: str = "", track: str = "", song: str = "", query: str = "", songs: list | None = None,
+               count: int | None = None) -> str:
     """Search and append to queue without immediate play (frontend queues on music payload)."""
+    if songs:
+        return _queue_many(list(songs))
+    if artist.strip() and not (song or track or query).strip():
+        return _queue_artist(artist.strip(), int(count or 5))
     q = (query or song or "").strip()
     a = (artist or "").strip()
     t = (track or "").strip()
     if not q and not t:
-        return "Missing required parameter: provide track or query to queue"
+        return "Which song should I queue? Tell me the titles."
     if q and not a and not t:
         res = _search(query=q, max_results=2)
         label = q
@@ -282,14 +315,10 @@ def queue_song(artist: str = "", track: str = "", song: str = "", query: str = "
     if not tracks:
         return f"No songs found for '{label}'"
     chosen = tracks[0]
-    vid = chosen.get("video_id") or ""
+    # No resolve here: the player resolves just-in-time when the track becomes current, so the
+    # reply is instant and no stale URL sits in the queue.
     stream_url = ""
     is_audio_only = False
-    if vid:
-        s = _resolve(vid)
-        if not s.get("error"):
-            stream_url = s["stream_url"]
-            is_audio_only = bool(s.get("is_audio_only"))
     # queue payload — frontend will append; use action queue
     music_track = _track_to_music(chosen, stream_url, is_audio_only=is_audio_only)
     payload = json.dumps({"music": {"action": "queue", "track": music_track}}, ensure_ascii=False)

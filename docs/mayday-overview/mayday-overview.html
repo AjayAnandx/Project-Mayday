@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mayday — What it is, what it can do, how it is built</title>
+<style>
+  @page { size: A4; margin: 0; }
+  @page wide { size: A4 landscape; margin: 0; }
+  :root {
+    --ink: #141414; --sub: #525252; --line: #e5e5e5; --soft: #f5f7f5;
+    --green: #16a34a; --green-l: #22c55e; --green-bg: #ecfdf3;
+    --dark: #050505; --dark2: #141414;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; font-family: "Segoe UI", "Inter", Arial, sans-serif; color: var(--ink); font-size: 10.5pt; line-height: 1.5; }
+  .page { width: 210mm; height: 297mm; padding: 20mm 18mm 16mm; position: relative; page-break-after: always; overflow: hidden; }
+  .page.wide { page: wide; width: 297mm; height: 210mm; padding: 12mm 12mm 10mm; background: var(--dark); color: #e5e5e5; }
+  .page:last-child { page-break-after: auto; }
+  .foot { position: absolute; bottom: 9mm; left: 18mm; right: 18mm; display: flex; justify-content: space-between; font-size: 8pt; color: #999; border-top: 1px solid var(--line); padding-top: 3mm; }
+  .wide .foot { left: 12mm; right: 12mm; border-color: #262626; color: #737373; bottom: 6mm; }
+
+  h1 { font-size: 22pt; margin: 0 0 2mm; letter-spacing: -0.3px; }
+  h2 { font-size: 13pt; margin: 7mm 0 2mm; }
+  h3 { font-size: 10.5pt; margin: 0 0 1mm; }
+  p { margin: 0 0 3mm; }
+  .kicker { color: var(--green); font-weight: 700; font-size: 8.5pt; letter-spacing: 1.6px; text-transform: uppercase; margin-bottom: 2mm; }
+  .lead { font-size: 11.5pt; color: #333; }
+  .muted { color: var(--sub); }
+  .rule { height: 3px; width: 22mm; background: var(--green-l); border-radius: 2px; margin: 3mm 0 6mm; }
+
+  /* cover */
+  .cover { background: var(--dark); color: #e5e5e5; padding: 0; }
+  .cover .inner { position: absolute; inset: 0; padding: 30mm 22mm; display: flex; flex-direction: column; }
+  .cover .logo { display: flex; align-items: center; gap: 4mm; }
+  .cover .dot { width: 13mm; height: 13mm; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #4ade80, #15803d); box-shadow: 0 0 18mm rgba(34,197,94,.35); }
+  .cover .name { font-size: 15pt; font-weight: 700; letter-spacing: 3px; }
+  .cover h1 { font-size: 40pt; line-height: 1.08; margin-top: 50mm; color: #fff; letter-spacing: -1px; }
+  .cover h1 span { color: var(--green-l); }
+  .cover .sub { font-size: 13pt; color: #a3a3a3; max-width: 140mm; margin-top: 6mm; }
+  .cover .grid { position: absolute; inset: 0; background-image: linear-gradient(#ffffff08 1px, transparent 1px), linear-gradient(90deg, #ffffff08 1px, transparent 1px); background-size: 10mm 10mm; }
+  .cover .stats { margin-top: auto; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4mm; }
+  .cover .stat { border-top: 2px solid var(--green-l); padding-top: 3mm; }
+  .cover .stat b { display: block; font-size: 20pt; color: #fff; }
+  .cover .stat span { font-size: 8.5pt; color: #a3a3a3; }
+  .cover .date { margin-top: 10mm; font-size: 8.5pt; color: #737373; }
+
+  /* cards */
+  .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 3.2mm; }
+  .card { border: 1px solid var(--line); border-radius: 3mm; padding: 3.2mm 3.8mm; background: #fff; break-inside: avoid; }
+  .card h3 { display: flex; align-items: center; gap: 2mm; }
+  .card h3 i { width: 2.4mm; height: 2.4mm; border-radius: 50%; background: var(--green-l); display: inline-block; flex: none; }
+  .card p { font-size: 9pt; color: #404040; margin: 0; }
+  .card.hl { background: var(--green-bg); border-color: #bbf7d0; }
+
+  .box { background: var(--soft); border-left: 3px solid var(--green-l); padding: 3.5mm 4.5mm; border-radius: 0 2mm 2mm 0; margin: 3mm 0 4mm; font-size: 9.6pt; }
+  table { width: 100%; border-collapse: collapse; font-size: 9pt; }
+  th, td { text-align: left; padding: 2mm 2.5mm; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 8pt; text-transform: uppercase; letter-spacing: .8px; color: var(--sub); border-bottom: 2px solid var(--ink); }
+  td:first-child { font-weight: 600; white-space: nowrap; }
+
+  /* pipeline */
+  .flow { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2mm; margin: 4mm 0 2mm; }
+  .step { background: var(--dark2); color: #e5e5e5; border-radius: 2.5mm; padding: 3mm; position: relative; min-height: 34mm; }
+  .step b { color: var(--green-l); font-size: 8pt; letter-spacing: 1px; display: block; }
+  .step h3 { color: #fff; margin: 1mm 0; }
+  .step p { font-size: 8.2pt; color: #b5b5b5; margin: 0; line-height: 1.4; }
+  .step:not(:last-child)::after { content: "›"; position: absolute; right: -2.6mm; top: 12mm; color: var(--green); font-size: 16pt; font-weight: 700; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; }
+  ul { margin: 0 0 1mm; padding-left: 4.5mm; font-size: 9.6pt; }
+  li { margin-bottom: 1mm; }
+  .layer { display: grid; grid-template-columns: 30mm 1fr; gap: 4mm; padding: 2.1mm 0; border-bottom: 1px solid var(--line); break-inside: avoid; }
+  .layer .tag { font-weight: 700; font-size: 9pt; color: var(--green); text-transform: uppercase; letter-spacing: .8px; padding-top: .5mm; }
+  .layer p, .layer li { font-size: 9pt; line-height: 1.45; }
+  .layer p { margin-bottom: 1.5mm; }
+  code { font-family: Consolas, monospace; font-size: 8.6pt; background: #f0f0f0; padding: 0 1mm; border-radius: 1mm; }
+  .levels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2.5mm; margin-top: 3mm; }
+  .lvl { border: 1px solid var(--line); border-radius: 2.5mm; padding: 3mm; }
+  .lvl .n { font-size: 18pt; font-weight: 800; color: var(--green-l); line-height: 1; }
+  .lvl h3 { margin-top: 1.5mm; }
+  .lvl p { font-size: 8.4pt; color: #404040; margin: 0; }
+
+  /* deep layer pages */
+  .L { border: 1px solid var(--line); border-radius: 3mm; padding: 3.2mm 4mm 2.6mm; margin-bottom: 3.4mm; break-inside: avoid; }
+  .L .hd { display: flex; align-items: baseline; gap: 3mm; margin-bottom: 1.5mm; }
+  .L .num { background: var(--dark); color: var(--green-l); font-weight: 800; font-size: 8.5pt; border-radius: 1.5mm; padding: .4mm 2mm; }
+  .L .hd h3 { font-size: 11.5pt; margin: 0; }
+  .L .hd span:last-child { font-size: 8pt; color: var(--sub); margin-left: auto; }
+  .L p { font-size: 9pt; margin: 0 0 1.6mm; }
+  .L .g { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; }
+  .L ul { font-size: 8.7pt; margin: 0; }
+  .L li { margin-bottom: .6mm; }
+  .L .io { font-size: 8.4pt; color: var(--sub); border-top: 1px dashed var(--line); padding-top: 1.4mm; margin-top: 1.2mm; }
+  .L .io b { color: var(--green); }
+  .L h4 { font-size: 8pt; text-transform: uppercase; letter-spacing: .8px; color: var(--sub); margin: 0 0 .8mm; }
+</style>
+</head>
+<body>
+
+<!-- 1. COVER -->
+<section class="page cover">
+  <div class="grid"></div>
+  <div class="inner">
+    <div class="logo"><div class="dot"></div><div class="name">MAYDAY</div></div>
+    <h1>A personal AI assistant<br>that <span>remembers</span>, <span>plans</span><br>and <span>acts</span>.</h1>
+    <div class="sub">What Mayday is, what it can do, how it thinks, and how its architecture fits together.</div>
+    <div class="stats">
+      <div class="stat"><b>179</b><span>built-in tools, plus 7 MCP tool servers</span></div>
+      <div class="stat"><b>4</b><span>ways in: desktop, phone, voice, Telegram</span></div>
+      <div class="stat"><b>4</b><span>model providers behind one gateway</span></div>
+      <div class="stat"><b>1,392</b><span>automated tests passing</span></div>
+    </div>
+    <div class="date">Architecture overview · December 2026</div>
+  </div>
+</section>
+
+<!-- 2. WHAT IT IS -->
+<section class="page">
+  <div class="kicker">01 · Overview</div>
+  <h1>What Mayday is</h1>
+  <div class="rule"></div>
+  <p class="lead">Mayday is a personal AI assistant that runs on your own computer. You talk to it by typing or by voice. It answers in real time, and it can do real work for you: plan your day, manage tasks and reminders, read and draft email, research a topic, build a small website, analyse a spreadsheet, or play music.</p>
+  <p>Unlike a plain chatbot, Mayday has a <b>memory</b>. It learns facts about you, the people you work with and your commitments, and it checks every fact against your own words before storing it. It also has a <b>background mind</b>: a scheduler that fires reminders, watches your inbox, prepares you for meetings and exams, and, at night, reflects on the day to keep its memory clean.</p>
+
+  <div class="box"><b>In one sentence:</b> Mayday is a desktop-first assistant (FastAPI backend + React/Electron front end) that combines a large language model with 179 tools, an evidence-checked memory and a proactive background layer, while your data stays on your machine.</div>
+
+  <h2>Design principles</h2>
+  <div class="cards">
+    <div class="card"><h3><i></i>Local first</h3><p>All data (planner, memory, conversations, files) lives in SQLite databases on your own disk. Local Ollama models can run it with no cloud at all.</p></div>
+    <div class="card"><h3><i></i>Evidence over guessing</h3><p>A memory is stored only with a word-for-word quote from what you said. Research answers cite their sources, and unsupported claims are flagged.</p></div>
+    <div class="card"><h3><i></i>Ask before acting</h3><p>Sending mail, deleting files and running unknown commands all wait for your explicit approval. Proactive ideas are offered as chips, never forced.</p></div>
+    <div class="card"><h3><i></i>One assistant, many doors</h3><p>The desktop app, a phone browser (via Tailscale), voice and Telegram all reach the same brain and the same data.</p></div>
+    <div class="card"><h3><i></i>Measured, not assumed</h3><p>Tool choice, recall and proactive behaviour have evaluation suites (<code>brain_eval</code>, <code>research_eval</code>) with tracked scores.</p></div>
+    <div class="card"><h3><i></i>Safe by default</h3><p>Text from email or the web cannot trigger risky tools in the same turn (taint gating), and the local API refuses requests from other websites.</p></div>
+  </div>
+
+  <h2>Who it is for</h2>
+  <p>One person, on one machine, reachable from their phone. Mayday is built for depth (it knows <i>your</i> life and work) rather than for many users at once.</p>
+  <div class="foot"><span>Mayday · Architecture overview</span><span>2</span></div>
+</section>
+
+<!-- 3. CAPABILITIES -->
+<section class="page">
+  <div class="kicker">02 · Capabilities</div>
+  <h1>What Mayday can do</h1>
+  <div class="rule"></div>
+  <div class="cards">
+    <div class="card hl"><h3><i></i>Planner</h3><p>One place for tasks, events, reminders, "waiting on" items and people. Recurrence, time-blocking, an auto-planned day, a morning digest and natural quick-add ("pay rent next fri p1").</p></div>
+    <div class="card hl"><h3><i></i>Conversation with tools</h3><p>Streaming chat over WebSocket. The model calls tools in a loop until the job is done, and replies can be rich UI cards (OpenUI): tables, charts, buttons.</p></div>
+    <div class="card"><h3><i></i>Memory ("Brain")</h3><p>A knowledge graph plus fact store: people, projects, preferences, commitments, ideas, daily episodes and a weekly persona. Hybrid recall uses keywords, full-text search, embeddings and graph links.</p></div>
+    <div class="card"><h3><i></i>Proactive partner</h3><p>Prepares you before exams and meetings, asks follow-up questions ("how did it go?"), suggests next steps as chips, and adapts to your focus and quiet hours. Background model use has a daily budget.</p></div>
+    <div class="card"><h3><i></i>Business email agent</h3><p>Gmail triage, threads where you owe a reply, promises found in sent mail, client files, reply drafts in your own writing style, labels and archive with undo. Sending always needs approval.</p></div>
+    <div class="card"><h3><i></i>Evidence-based research</h3><p>Plans questions, searches the web and academic sources, extracts quotes, checks each claim, writes a report with citations, and exports it to DOCX, XLSX, BibTeX or LaTeX.</p></div>
+    <div class="card"><h3><i></i>Voice</h3><p>Real-time speech in and out that you can interrupt. Browser speech recognition, Deepgram or browser text-to-speech, and an OpenAI realtime pipeline with background workers.</p></div>
+    <div class="card"><h3><i></i>Documents & photos</h3><p>Upload PDFs or photos of a paper. Text is extracted (vision model for photos), becomes searchable, and can be summarised or converted from Markdown to PDF.</p></div>
+    <div class="card"><h3><i></i>Build & test websites</h3><p>Project sandbox, scaffolds and a component store, dev-server runner, screenshots and visual diff with Playwright, and git and GitHub through MCP servers.</p></div>
+    <div class="card"><h3><i></i>Data analysis</h3><p>Import Excel or CSV files, detect column types, fetch data from the web, collect data points and export datasets and charts.</p></div>
+    <div class="card"><h3><i></i>Music companion</h3><p>YouTube Music playback, radio and moods. It learns your taste from songs, alerts you to new releases from artists you like, and keeps a listening history.</p></div>
+    <div class="card"><h3><i></i>Desktop & world</h3><p>File manager with a safety policy, system controls (apps, volume, clipboard), weather, Google Maps routes and a "leave now" commute alert, and unified search across everything.</p></div>
+  </div>
+  <div class="foot"><span>Mayday · Architecture overview</span><span>3</span></div>
+</section>
+
+<!-- 4. ARCHITECTURE DIAGRAM -->
+<section class="page wide">
+  <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:3mm">
+    <div><div class="kicker" style="color:#22c55e">03 · Architecture</div><div style="font-size:17pt;font-weight:700;color:#fff">How Mayday is built</div></div>
+    <div style="font-size:8.5pt;color:#737373">Arrows show the flow of a request. Dashed lines are background work.</div>
+  </div>
+  <div id="diagram">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 830" width="100%" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#22c55e"/></marker>
+    <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#737373"/></marker>
+    <linearGradient id="eng" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0f2a19"/><stop offset="1" stop-color="#0b1a10"/></linearGradient>
+    <style>
+      .bx{fill:#141414;stroke:#303030;stroke-width:1.2}
+      .bxg{fill:#141414;stroke:#22c55e;stroke-width:1.4}
+      .t{fill:#e5e5e5;font-size:15px;font-weight:600}
+      .s{fill:#a3a3a3;font-size:12px}
+      .xs{fill:#8a8a8a;font-size:11px}
+      .lab{fill:#22c55e;font-size:11px;font-weight:700;letter-spacing:2px}
+      .chip{fill:#1c1c1c;stroke:#303030}
+      .ct{fill:#e5e5e5;font-size:12.5px;font-weight:600}
+      .cs{fill:#9a9a9a;font-size:10.5px}
+      .ln{stroke:#22c55e;stroke-width:1.6;fill:none}
+      .dl{stroke:#737373;stroke-width:1.3;fill:none;stroke-dasharray:5 4}
+      .pill{fill:#0d0d0d;stroke:#22c55e;stroke-width:1.2}
+      .pt{fill:#ffffff;font-size:12.5px;font-weight:700}
+      .ps{fill:#9ad8ae;font-size:10px}
+    </style>
+  </defs>
+
+  <!-- CLIENTS -->
+  <text class="lab" x="20" y="18">CLIENTS</text>
+  <g>
+    <rect class="bx" x="20" y="28" width="256" height="62" rx="10"/><text class="t" x="36" y="54">Desktop app</text><text class="s" x="36" y="74">Electron + React 18 + Vite</text>
+    <rect class="bx" x="288" y="28" width="256" height="62" rx="10"/><text class="t" x="304" y="54">Phone / browser</text><text class="s" x="304" y="74">Same UI over Tailscale</text>
+    <rect class="bx" x="556" y="28" width="256" height="62" rx="10"/><text class="t" x="572" y="54">Voice</text><text class="s" x="572" y="74">Speech in/out · realtime · interruptible</text>
+    <rect class="bx" x="824" y="28" width="256" height="62" rx="10"/><text class="t" x="840" y="54">Telegram bot</text><text class="s" x="840" y="74">Chat, files, PDFs, charts on the go</text>
+  </g>
+  <path class="ln" d="M148 90 V128" marker-end="url(#ar)"/><path class="ln" d="M416 90 V128" marker-end="url(#ar)"/>
+  <path class="ln" d="M684 90 V128" marker-end="url(#ar)"/><path class="ln" d="M952 90 V128" marker-end="url(#ar)"/>
+
+  <!-- TRANSPORT -->
+  <text class="lab" x="20" y="124" opacity="0">.</text>
+  <rect class="bx" x="20" y="130" width="1060" height="50" rx="10"/>
+  <text class="lab" x="36" y="160">TRANSPORT</text>
+  <text class="t" x="160" y="160">REST  /api/*</text>
+  <text class="t" x="330" y="160">WebSocket  /ws/chat  (token · tool_call · final · done)</text>
+  <text class="s" x="820" y="160">OriginGuard · CORS · FastAPI :8771</text>
+  <path class="ln" d="M550 180 V214" marker-end="url(#ar)"/>
+
+  <!-- CORE ROW -->
+  <text class="lab" x="20" y="208">CORE</text>
+  <!-- router -->
+  <rect class="bx" x="20" y="216" width="240" height="196" rx="10"/>
+  <text class="t" x="36" y="242">Tool router</text>
+  <text class="s" x="36" y="264">Query classifier (intent)</text>
+  <text class="s" x="36" y="282">Inverted group index</text>
+  <text class="s" x="36" y="300">(TF-IDF · BM25)</text>
+  <text class="s" x="36" y="318">Brain tool planner</text>
+  <text class="s" x="36" y="336">≤ 30 tools + tool_search</text>
+  <text class="s" x="36" y="354">Skills (SKILL.md)</text>
+  <text class="xs" x="36" y="392">92% precision · 91% recall</text>
+  <!-- engine -->
+  <rect x="280" y="216" width="540" height="196" rx="12" fill="url(#eng)" stroke="#22c55e" stroke-width="1.6"/>
+  <text class="t" x="298" y="242" style="font-size:16px">Chat engine  ·  one turn</text>
+  <text class="s" x="298" y="262">backend/api/chat.py  ·  iterative tool loop</text>
+  <g>
+    <rect class="pill" x="298" y="280" width="94" height="58" rx="9"/><text class="pt" x="312" y="304">1 Recall</text><text class="ps" x="312" y="324">memory + "Now"</text>
+    <rect class="pill" x="402" y="280" width="94" height="58" rx="9"/><text class="pt" x="416" y="304">2 Route</text><text class="ps" x="416" y="324">pick tools</text>
+    <rect class="pill" x="506" y="280" width="94" height="58" rx="9"/><text class="pt" x="520" y="304">3 Act</text><text class="ps" x="520" y="324">model ⇄ tools</text>
+    <rect class="pill" x="610" y="280" width="94" height="58" rx="9"/><text class="pt" x="624" y="304">4 Reply</text><text class="ps" x="624" y="324">stream + UI</text>
+    <rect class="pill" x="714" y="280" width="94" height="58" rx="9"/><text class="pt" x="728" y="304">5 Capture</text><text class="ps" x="728" y="324">learn facts</text>
+  </g>
+  <path class="ln" d="M392 309 H400" marker-end="url(#ar)"/><path class="ln" d="M496 309 H504" marker-end="url(#ar)"/>
+  <path class="ln" d="M600 309 H608" marker-end="url(#ar)"/><path class="ln" d="M704 309 H712" marker-end="url(#ar)"/>
+  <path class="ln" d="M553 338 q0 22 -22 22 h-6 q-10 0 -10 -10" opacity=".8"/>
+  <text class="xs" x="560" y="362">loop until done</text>
+  <text class="s" x="298" y="390">Taint gate · approval cards · conversation log · OpenUI cards</text>
+  <!-- gateway -->
+  <rect class="bx" x="840" y="216" width="240" height="196" rx="10"/>
+  <text class="t" x="856" y="242">LLM gateway</text>
+  <text class="s" x="856" y="262">One OpenAI-compatible API</text>
+  <text class="ct" x="856" y="290">Ollama local</text><text class="cs" x="972" y="290">interactive</text>
+  <text class="ct" x="856" y="312">OpenAI</text><text class="cs" x="972" y="312">worker</text>
+  <text class="ct" x="856" y="334">Ollama cloud</text><text class="cs" x="972" y="334">fallback</text>
+  <text class="ct" x="856" y="356">OpenRouter</text><text class="cs" x="972" y="356">fallback</text>
+  <text class="xs" x="856" y="392">Fail over loudly, never silently</text>
+  <path class="ln" d="M278 300 H262" marker-end="url(#ar)"/><path class="ln" d="M262 330 H278" marker-end="url(#ar)"/>
+  <path class="ln" d="M822 300 H838" marker-end="url(#ar)"/><path class="ln" d="M838 330 H822" marker-end="url(#ar)"/>
+  <path class="ln" d="M550 412 V446" marker-end="url(#ar)"/>
+
+  <!-- TOOLS -->
+  <rect class="bx" x="20" y="448" width="1060" height="176" rx="10"/>
+  <text class="lab" x="36" y="472">TOOL LAYER  ·  179 BUILT-IN FUNCTIONS</text>
+  <g>
+    <rect class="chip" x="36" y="484" width="250" height="46" rx="8"/><text class="ct" x="50" y="504">Planner &amp; reminders</text><text class="cs" x="50" y="521">tasks · events · waiting · people</text>
+    <rect class="chip" x="296" y="484" width="250" height="46" rx="8"/><text class="ct" x="310" y="504">Email agent</text><text class="cs" x="310" y="521">triage · drafts · send (approved)</text>
+    <rect class="chip" x="556" y="484" width="250" height="46" rx="8"/><text class="ct" x="570" y="504">Research &amp; web</text><text class="cs" x="570" y="521">search · fetch · evidence · export</text>
+    <rect class="chip" x="816" y="484" width="250" height="46" rx="8"/><text class="ct" x="830" y="504">Documents &amp; vision</text><text class="cs" x="830" y="521">PDF · photo OCR · md → pdf</text>
+    <rect class="chip" x="36" y="538" width="250" height="46" rx="8"/><text class="ct" x="50" y="558">Projects &amp; sandbox</text><text class="cs" x="50" y="575">scaffold · run · screenshot · diff</text>
+    <rect class="chip" x="296" y="538" width="250" height="46" rx="8"/><text class="ct" x="310" y="558">Data analysis</text><text class="cs" x="310" y="575">import · extract · charts · export</text>
+    <rect class="chip" x="556" y="538" width="250" height="46" rx="8"/><text class="ct" x="570" y="558">Music &amp; media</text><text class="cs" x="570" y="575">play · radio · taste · releases</text>
+    <rect class="chip" x="816" y="538" width="250" height="46" rx="8"/><text class="ct" x="830" y="558">Files, system &amp; maps</text><text class="cs" x="830" y="575">file manager · apps · weather · routes</text>
+  </g>
+  <text class="s" x="36" y="608">MCP servers:  git  ·  GitHub  ·  Exa search  ·  fetch  ·  opencode  ·  Playwright  ·  UI design</text>
+  <path class="ln" d="M280 624 V656" marker-end="url(#ar)"/><path class="ln" d="M820 624 V656" marker-end="url(#ar)"/>
+
+  <!-- MEMORY + DATA -->
+  <text class="lab" x="20" y="650" opacity="0">.</text>
+  <rect class="bxg" x="20" y="658" width="520" height="150" rx="10"/>
+  <text class="lab" x="36" y="682">MEMORY  ·  BRAIN V2</text>
+  <text class="t" x="36" y="706">brain.db  (SQLite · WAL)</text>
+  <text class="s" x="36" y="728">Knowledge graph: people, projects, events, ideas</text>
+  <text class="s" x="36" y="746">Facts with quote, confidence, supersede history</text>
+  <text class="s" x="36" y="764">FTS5 full-text · local embeddings (nomic-embed-text)</text>
+  <text class="s" x="36" y="782">Episodes (daily) · persona (weekly) · tool log</text>
+  <rect class="bx" x="560" y="658" width="520" height="150" rx="10"/>
+  <text class="lab" x="576" y="682">DATA STORES</text>
+  <text class="t" x="576" y="706">SQLite per store</text>
+  <text class="s" x="576" y="728">mayday.db: conversations · operation log</text>
+  <text class="s" x="576" y="746">planner · projects · research · gmail · music</text>
+  <text class="s" x="576" y="764">Files: uploads · PDFs · screenshots · research outputs</text>
+  <text class="s" x="576" y="782">Search: trigram index + trie + TF-IDF</text>
+
+  <!-- SIDE COLUMN -->
+  <text class="lab" x="1110" y="18">BACKGROUND MIND</text>
+  <rect class="bx" x="1110" y="28" width="270" height="300" rx="10"/>
+  <text class="t" x="1126" y="54">Scheduler (every minute)</text>
+  <text class="s" x="1126" y="74">Reminders · digests · Gmail sync</text>
+  <text class="s" x="1126" y="92">Commute "leave now" alerts</text>
+  <text class="t" x="1126" y="124">Reflection</text>
+  <text class="s" x="1126" y="144">Nightly: merge, expire, episodes</text>
+  <text class="s" x="1126" y="162">Weekly: persona with evidence</text>
+  <text class="t" x="1126" y="194">Proactive layer</text>
+  <text class="s" x="1126" y="214">Signals: focus, idle, urgency</text>
+  <text class="s" x="1126" y="232">Prep &amp; follow-up questions</text>
+  <text class="s" x="1126" y="250">Suggestion chips · ready tray</text>
+  <text class="s" x="1126" y="268">Watchers: mail, promises</text>
+  <text class="xs" x="1126" y="306">Daily budget on background model calls</text>
+
+  <text class="lab" x="1110" y="352">SAFETY</text>
+  <rect class="bx" x="1110" y="362" width="270" height="262" rx="10"/>
+  <text class="s" x="1126" y="390">Taint gate: mail/web text cannot</text>
+  <text class="s" x="1126" y="408">trigger risky tools in the same turn</text>
+  <text class="s" x="1126" y="436">Approval cards with a one-time</text>
+  <text class="s" x="1126" y="454">code: send, delete, overwrite, exec</text>
+  <text class="s" x="1126" y="482">File policy: no secrets, system</text>
+  <text class="s" x="1126" y="500">folders or Mayday's own code</text>
+  <text class="s" x="1126" y="528">Sensitive values redacted from</text>
+  <text class="s" x="1126" y="546">prompts (phones, IDs, accounts)</text>
+  <text class="s" x="1126" y="574">Local API refuses other websites</text>
+  <text class="s" x="1126" y="592">(Origin check, HTTP + WebSocket)</text>
+
+  <text class="lab" x="1110" y="650" opacity="0">.</text>
+  <rect class="bx" x="1110" y="658" width="270" height="150" rx="10"/>
+  <text class="lab" x="1126" y="682">OUTSIDE SERVICES</text>
+  <text class="s" x="1126" y="706">Gmail · Google Maps</text>
+  <text class="s" x="1126" y="726">Exa · arXiv / scholarly · GitHub</text>
+  <text class="s" x="1126" y="746">YouTube Music · yt-dlp</text>
+  <text class="s" x="1126" y="766">Deepgram · OpenAI realtime</text>
+  <text class="s" x="1126" y="786">wttr.in weather</text>
+
+  <!-- background links -->
+  <path class="dl" d="M1110 180 H1084" marker-end="url(#ag)"/>
+  <path class="dl" d="M1110 300 H1084" marker-end="url(#ag)"/>
+  <path class="dl" d="M1110 500 H1084" marker-end="url(#ag)"/>
+  <path class="dl" d="M1110 733 H1084" marker-end="url(#ag)"/>
+</svg>
+  </div>
+  <div class="foot"><span>Mayday · Architecture overview</span><span>4</span></div>
+</section>
+
+<!-- 5. LAYERED ARCHITECTURE DIAGRAM -->
+<section class="page wide">
+  <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:3mm">
+    <div><div class="kicker" style="color:#22c55e">04 · Layered architecture</div><div style="font-size:17pt;font-weight:700;color:#fff">Nine layers, top to bottom</div></div>
+    <div style="font-size:8.5pt;color:#737373">A request travels down the stack; the answer streams back up. Side columns cut across every layer.</div>
+  </div>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 800" width="100%" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#22c55e"/></marker>
+    <style>
+      .ly{fill:#141414;stroke:#303030;stroke-width:1.2}
+      .lyg{fill:#0f2a19;stroke:#22c55e;stroke-width:1.6}
+      .ln2{fill:#22c55e;font-size:13px;font-weight:800}
+      .lt{fill:#ffffff;font-size:15px;font-weight:700}
+      .lr{fill:#a3a3a3;font-size:11.5px}
+      .lc{fill:#1c1c1c;stroke:#303030}
+      .lct{fill:#e5e5e5;font-size:11.5px}
+      .sd{fill:#0d0d0d;stroke:#525252;stroke-width:1.2;stroke-dasharray:5 4}
+      .sdt{fill:#ffffff;font-size:14px;font-weight:700}
+      .sds{fill:#a3a3a3;font-size:11px}
+    </style>
+  </defs>
+  <!-- layer bands: y step 86, height 76 -->
+  <g>
+    <rect class="ly" x="20" y="10" width="1020" height="76" rx="9"/><text class="ln2" x="36" y="40">L1</text><text class="lt" x="70" y="40">Presentation</text><text class="lr" x="70" y="62">What the user touches</text>
+    <rect class="lc" x="330" y="26" width="160" height="44" rx="7"/><text class="lct" x="344" y="53">Electron + React</text>
+    <rect class="lc" x="500" y="26" width="160" height="44" rx="7"/><text class="lct" x="514" y="53">Phone (Tailscale)</text>
+    <rect class="lc" x="670" y="26" width="170" height="44" rx="7"/><text class="lct" x="684" y="53">Voice (STT / TTS)</text>
+    <rect class="lc" x="850" y="26" width="174" height="44" rx="7"/><text class="lct" x="864" y="53">Telegram bot</text>
+
+    <rect class="ly" x="20" y="96" width="1020" height="76" rx="9"/><text class="ln2" x="36" y="126">L2</text><text class="lt" x="70" y="126">Transport &amp; edge</text><text class="lr" x="70" y="148">How requests get in</text>
+    <rect class="lc" x="330" y="112" width="160" height="44" rx="7"/><text class="lct" x="344" y="139">REST /api/*</text>
+    <rect class="lc" x="500" y="112" width="160" height="44" rx="7"/><text class="lct" x="514" y="139">WS /ws/chat</text>
+    <rect class="lc" x="670" y="112" width="170" height="44" rx="7"/><text class="lct" x="684" y="139">OriginGuard · CORS</text>
+    <rect class="lc" x="850" y="112" width="174" height="44" rx="7"/><text class="lct" x="864" y="139">FastAPI · NSSM :8771</text>
+
+    <rect class="lyg" x="20" y="182" width="1020" height="76" rx="9"/><text class="ln2" x="36" y="212">L3</text><text class="lt" x="70" y="212">Orchestration</text><text class="lr" x="70" y="234">The chat engine: one turn</text>
+    <rect class="lc" x="330" y="198" width="132" height="44" rx="7"/><text class="lct" x="344" y="225">1 Recall</text>
+    <rect class="lc" x="470" y="198" width="132" height="44" rx="7"/><text class="lct" x="484" y="225">2 Route</text>
+    <rect class="lc" x="610" y="198" width="132" height="44" rx="7"/><text class="lct" x="624" y="225">3 Act (≤20 rounds)</text>
+    <rect class="lc" x="750" y="198" width="132" height="44" rx="7"/><text class="lct" x="764" y="225">4 Reply</text>
+    <rect class="lc" x="890" y="198" width="134" height="44" rx="7"/><text class="lct" x="904" y="225">5 Capture</text>
+
+    <rect class="ly" x="20" y="268" width="1020" height="76" rx="9"/><text class="ln2" x="36" y="298">L4</text><text class="lt" x="70" y="298">Tool selection</text><text class="lr" x="70" y="320">Which tools the model sees</text>
+    <rect class="lc" x="330" y="284" width="160" height="44" rx="7"/><text class="lct" x="344" y="311">Query classifier</text>
+    <rect class="lc" x="500" y="284" width="160" height="44" rx="7"/><text class="lct" x="514" y="311">Group index (BM25)</text>
+    <rect class="lc" x="670" y="284" width="170" height="44" rx="7"/><text class="lct" x="684" y="311">Brain planner ≤30</text>
+    <rect class="lc" x="850" y="284" width="174" height="44" rx="7"/><text class="lct" x="864" y="311">tool_search · skills</text>
+
+    <rect class="ly" x="20" y="354" width="1020" height="76" rx="9"/><text class="ln2" x="36" y="384">L5</text><text class="lt" x="70" y="384">Model gateway</text><text class="lr" x="70" y="406">Who does the thinking</text>
+    <rect class="lc" x="330" y="370" width="160" height="44" rx="7"/><text class="lct" x="344" y="397">Ollama local</text>
+    <rect class="lc" x="500" y="370" width="160" height="44" rx="7"/><text class="lct" x="514" y="397">OpenAI (worker)</text>
+    <rect class="lc" x="670" y="370" width="170" height="44" rx="7"/><text class="lct" x="684" y="397">Ollama cloud</text>
+    <rect class="lc" x="850" y="370" width="174" height="44" rx="7"/><text class="lct" x="864" y="397">OpenRouter</text>
+
+    <rect class="ly" x="20" y="440" width="1020" height="76" rx="9"/><text class="ln2" x="36" y="470">L6</text><text class="lt" x="70" y="470">Capabilities</text><text class="lr" x="70" y="492">179 functions + MCP</text>
+    <rect class="lc" x="330" y="456" width="160" height="44" rx="7"/><text class="lct" x="344" y="483">Function registry</text>
+    <rect class="lc" x="500" y="456" width="160" height="44" rx="7"/><text class="lct" x="514" y="483">Domain functions</text>
+    <rect class="lc" x="670" y="456" width="170" height="44" rx="7"/><text class="lct" x="684" y="483">MCP manager (stdio)</text>
+    <rect class="lc" x="850" y="456" width="174" height="44" rx="7"/><text class="lct" x="864" y="483">Domain services</text>
+
+    <rect class="lyg" x="20" y="526" width="1020" height="76" rx="9"/><text class="ln2" x="36" y="556">L7</text><text class="lt" x="70" y="556">Memory (Brain V2)</text><text class="lr" x="70" y="578">What Mayday knows</text>
+    <rect class="lc" x="330" y="542" width="160" height="44" rx="7"/><text class="lct" x="344" y="569">Knowledge graph</text>
+    <rect class="lc" x="500" y="542" width="160" height="44" rx="7"/><text class="lct" x="514" y="569">Facts + quotes</text>
+    <rect class="lc" x="670" y="542" width="170" height="44" rx="7"/><text class="lct" x="684" y="569">FTS5 + embeddings</text>
+    <rect class="lc" x="850" y="542" width="174" height="44" rx="7"/><text class="lct" x="864" y="569">Episodes · persona</text>
+
+    <rect class="ly" x="20" y="612" width="1020" height="76" rx="9"/><text class="ln2" x="36" y="642">L8</text><text class="lt" x="70" y="642">Persistence</text><text class="lr" x="70" y="664">Where it is stored</text>
+    <rect class="lc" x="330" y="628" width="160" height="44" rx="7"/><text class="lct" x="344" y="655">mayday.db</text>
+    <rect class="lc" x="500" y="628" width="160" height="44" rx="7"/><text class="lct" x="514" y="655">Per-domain .db</text>
+    <rect class="lc" x="670" y="628" width="170" height="44" rx="7"/><text class="lct" x="684" y="655">File folders</text>
+    <rect class="lc" x="850" y="628" width="174" height="44" rx="7"/><text class="lct" x="864" y="655">Search index</text>
+
+    <rect class="ly" x="20" y="698" width="1020" height="76" rx="9"/><text class="ln2" x="36" y="728">L9</text><text class="lt" x="70" y="728">External services</text><text class="lr" x="70" y="750">Outside the machine</text>
+    <rect class="lc" x="330" y="714" width="160" height="44" rx="7"/><text class="lct" x="344" y="741">Gmail · Maps</text>
+    <rect class="lc" x="500" y="714" width="160" height="44" rx="7"/><text class="lct" x="514" y="741">Exa · arXiv · GitHub</text>
+    <rect class="lc" x="670" y="714" width="170" height="44" rx="7"/><text class="lct" x="684" y="741">YouTube Music</text>
+    <rect class="lc" x="850" y="714" width="174" height="44" rx="7"/><text class="lct" x="864" y="741">Deepgram · wttr.in</text>
+  </g>
+  <!-- request down / reply up -->
+  <path d="M290 64 V760" stroke="#22c55e" stroke-width="2" fill="none" marker-end="url(#ar2)"/>
+  <text fill="#22c55e" font-size="11" font-weight="700" transform="translate(282 420) rotate(-90)" text-anchor="middle">REQUEST ↓</text>
+  <path d="M1052 760 V64" stroke="#22c55e" stroke-width="2" fill="none" stroke-dasharray="6 4" marker-end="url(#ar2)"/>
+  <text fill="#22c55e" font-size="11" font-weight="700" transform="translate(1064 420) rotate(90)" text-anchor="middle">STREAMED REPLY ↑</text>
+
+  <!-- cross-cutting columns -->
+  <rect class="sd" x="1084" y="10" width="146" height="764" rx="10"/>
+  <text class="sdt" x="1098" y="38">X1 Background</text>
+  <text class="sds" x="1098" y="60">Scheduler</text><text class="sds" x="1098" y="76">(every minute)</text>
+  <text class="sds" x="1098" y="104">Reminders</text><text class="sds" x="1098" y="120">Digests</text><text class="sds" x="1098" y="136">Gmail sync</text><text class="sds" x="1098" y="152">Commute alerts</text>
+  <text class="sds" x="1098" y="184">Reflection</text><text class="sds" x="1098" y="200">nightly / weekly</text>
+  <text class="sds" x="1098" y="232">Proactive layer</text><text class="sds" x="1098" y="248">signals → timing</text><text class="sds" x="1098" y="264">prep · follow-ups</text><text class="sds" x="1098" y="280">chips · ready tray</text>
+  <text class="sds" x="1098" y="312">Watchers</text><text class="sds" x="1098" y="328">mail · promises</text>
+  <text class="sds" x="1098" y="360">Daily budget</text><text class="sds" x="1098" y="376">on model calls</text>
+  <text class="sds" x="1098" y="420" fill="#22c55e">Uses L3–L9</text><text class="sds" x="1098" y="436">without a user</text><text class="sds" x="1098" y="452">request</text>
+
+  <rect class="sd" x="1240" y="10" width="146" height="764" rx="10"/>
+  <text class="sdt" x="1254" y="38">X2 Safety</text>
+  <text class="sds" x="1254" y="60">Origin check</text><text class="sds" x="1254" y="76">(L2)</text>
+  <text class="sds" x="1254" y="104">Taint gate</text><text class="sds" x="1254" y="120">(L3 → L6)</text>
+  <text class="sds" x="1254" y="148">Approval cards</text><text class="sds" x="1254" y="164">one-time code</text>
+  <text class="sds" x="1254" y="192">File policy</text><text class="sds" x="1254" y="208">(L6 files)</text>
+  <text class="sds" x="1254" y="236">Redaction of</text><text class="sds" x="1254" y="252">sensitive values</text><text class="sds" x="1254" y="268">(L5 prompts)</text>
+  <text class="sds" x="1254" y="296">Evidence check</text><text class="sds" x="1254" y="312">on memory (L7)</text>
+  <text class="sds" x="1254" y="340">Secret files</text><text class="sds" x="1254" y="356">never sent</text>
+</svg>
+  <div class="foot"><span>Mayday · Architecture overview</span><span>5</span></div>
+</section>
+
+<!-- 6. LAYERS IN DETAIL (1/3) -->
+<section class="page">
+  <div class="kicker">04 · Layered architecture</div>
+  <h1>Layer by layer (1 of 3)</h1>
+  <div class="rule"></div>
+
+  <div class="L"><div class="hd"><span class="num">L1</span><h3>Presentation</h3><span>frontend/src · electron · backend/telegram · backend/voice</span></div>
+    <p>Everything the user sees or speaks to. Its only job is to collect input, show state and render streamed output; it holds no business logic, so every client reaches the same brain and the same data.</p>
+    <div class="g"><div><h4>Parts</h4><ul>
+      <li><b>Desktop app</b>: Electron shell loading a React 18 + TypeScript + Vite build. Panels: Dashboard, Chat, Planner, Brain (Cytoscape graph), Research, Documents, Data, Music.</li>
+      <li><b>Phone</b>: the same build served over Tailscale, no open ports.</li>
+      <li><b>Telegram</b>: <code>bot.py</code>, <code>session.py</code>, <code>push.py</code> share the chat session code.</li>
+    </ul></div><div><h4>How it works</h4><ul>
+      <li>Hooks (<code>useChat</code>, <code>useRealtimeVoice</code>, <code>useMusicPlayer</code>) own the state; <code>services/websocket.ts</code> owns the socket and retries every 3 s.</li>
+      <li><b>Voice</b>: browser SpeechRecognition (or Deepgram STT) → chat → Deepgram TTS, browser speech as fallback. Mic is off while speaking, with a 1.5 s echo cooldown.</li>
+      <li>Polls <code>/api/notifications/fired</code> every 3 s for reminders.</li>
+    </ul></div></div>
+    <div class="io"><b>In:</b> keystrokes, speech, Telegram messages, clicks on chips and approval cards. <b>Out:</b> REST calls and WebSocket frames to L2.</div></div>
+
+  <div class="L"><div class="hd"><span class="num">L2</span><h3>Transport &amp; edge</h3><span>backend/main.py · backend/api/*</span></div>
+    <p>One FastAPI process (uvicorn, port 8771, run as a Windows service by NSSM; 8772 in dev) is the single door into the system. It also serves the built front end.</p>
+    <div class="g"><div><h4>Parts</h4><ul>
+      <li><b>REST routers</b> under <code>/api</code>: planner, todos, events, conversations, memory, brain, search, notifications, projects, dashboard, documents, data import, research, voice, awareness, music, Gmail.</li>
+      <li><b>WebSocket</b> <code>/ws/chat</code>: one long-lived socket per chat session.</li>
+    </ul></div><div><h4>How it works</h4><ul>
+      <li>Frame types stream the turn: <code>token</code>, <code>tool_call</code>, UI cards, <code>final</code>, <code>done</code>, <code>error</code>.</li>
+      <li><code>OriginGuard</code> middleware runs first and refuses HTTP and WebSocket calls from foreign websites, so a web page cannot drive the local API.</li>
+      <li>On startup it launches the scheduler task (X1).</li>
+    </ul></div></div>
+    <div class="io"><b>In:</b> HTTP and WS from L1. <b>Out:</b> a chat turn to L3, or a direct read/write to a store in L8 for panel views.</div></div>
+
+  <div class="L"><div class="hd"><span class="num">L3</span><h3>Orchestration: the chat engine</h3><span>backend/api/chat.py · backend/brain/context.py · capture.py</span></div>
+    <p>The heart of Mayday. Each user message is one <b>turn</b> that runs five steps, and only this layer talks to the model.</p>
+    <div class="g"><div><h4>The five steps</h4><ul>
+      <li><b>Recall</b>: build a system prompt from the profile, today's plan, waiting-on items, a "Now" block and up to 8 memories. Pronouns are resolved. No model call.</li>
+      <li><b>Route</b>: ask L4 for at most 30 tools.</li>
+      <li><b>Act</b>: model ⇄ tools loop, up to 20 rounds.</li>
+    </ul></div><div><h4>&nbsp;</h4><ul>
+      <li><b>Reply</b>: stream text, or OpenUI cards (tables, charts, buttons) built by <code>openui_builder.py</code>.</li>
+      <li><b>Capture</b>: after the reply, one cheap check decides whether something new was said; only quoted facts go to L7.</li>
+      <li>Also: conversation logging, operation log, approval cards, taint gate.</li>
+    </ul></div></div>
+    <div class="io"><b>In:</b> user message + session. <b>Out:</b> prompts to L5, tool calls to L6, reads/writes to L7, frames back to L2.</div></div>
+  <div class="foot"><span>Mayday · Architecture overview</span><span>6</span></div>
+</section>
+
+<!-- 7. LAYERS IN DETAIL (2/3) -->
+<section class="page">
+  <div class="kicker">04 · Layered architecture</div>
+  <h1>Layer by layer (2 of 3)</h1>
+  <div class="rule"></div>
+
+  <div class="L"><div class="hd"><span class="num">L4</span><h3>Tool selection</h3><span>core/query_classifier.py · core/tool_router.py · brain/tools.py</span></div>
+    <p>Sending all 179 tools plus MCP tools to the model would be slow, costly and confusing. This layer picks the few that matter for the current message, in well under a millisecond.</p>
+    <div class="g"><div><h4>Pipeline</h4><ul>
+      <li><b>Query classifier</b> labels the intent (chat, planner, mail, research, code …).</li>
+      <li><b>Inverted group index</b>: words map to tool groups, weighted with TF-IDF, BM25 saturation and a group penalty. 92% precision, 91% recall.</li>
+      <li><b>Brain tool planner</b> trims to ≤30 tools, resolves recipients from memory and logs choices to <code>tool_log</code>.</li>
+    </ul></div><div><h4>Escape hatches</h4><ul>
+      <li><code>tool_search</code> is always added: the model can ask for a tool it was not given.</li>
+      <li><b>Skills</b> (<code>SKILL.md</code>, <code>skill_manager.py</code>) add task recipes and suggest them as chips.</li>
+      <li>Measured by <code>brain_eval</code> so routing changes cannot silently get worse.</li>
+    </ul></div></div>
+    <div class="io"><b>In:</b> message text + intent. <b>Out:</b> the tool schema list for this turn, back to L3.</div></div>
+
+  <div class="L"><div class="hd"><span class="num">L5</span><h3>Model gateway</h3><span>assistant/llm_client.py · assistant/providers · tiers.py</span></div>
+    <p>One OpenAI-compatible client (<code>/v1/chat/completions</code> with tool calling) in front of four providers. The rest of the code never knows which provider answered.</p>
+    <div class="g"><div><h4>Tiers</h4><ul>
+      <li><b>Interactive</b>: local Ollama (e.g. <code>gemma4:31b-cloud</code>) for chat.</li>
+      <li><b>Worker</b>: OpenAI (e.g. <code>gpt-4o-mini</code>) for cheap background jobs: capture, triage, reflection.</li>
+      <li><b>Fallback</b>: Ollama Cloud, then OpenRouter.</li>
+    </ul></div><div><h4>Rules</h4><ul>
+      <li>Fails over loudly: the user is told when a provider changed; models are never swapped silently.</li>
+      <li>With no API keys, Mayday runs fully on local Ollama.</li>
+      <li>Embeddings come from local <code>nomic-embed-text</code>; realtime voice uses <code>realtime_session.py</code> / <code>realtime_worker.py</code>.</li>
+    </ul></div></div>
+    <div class="io"><b>In:</b> messages + tool schemas from L3. <b>Out:</b> streamed tokens and tool-call requests.</div></div>
+
+  <div class="L"><div class="hd"><span class="num">L6</span><h3>Capabilities: tools and services</h3><span>assistant/function_registry.py · functions/* · core/* · mcp_manager.py</span></div>
+    <p>Where real work happens. A tool call from the model is looked up in the <b>function registry</b>, run, and its result returned to the loop in L3.</p>
+    <div class="g"><div><h4>Built-in (179 functions)</h4><ul>
+      <li><b>Thin wrappers</b> in <code>backend/functions/</code>: planner, Gmail, research, documents, projects, scaffold, visual testing, data import/export, media, files, system, maps.</li>
+      <li><b>Services</b> in <code>backend/core/</code> do the work: <code>planner_store</code>, <code>gmail_service</code>, <code>research_flow</code>, <code>sandbox</code>, <code>project_runner</code>, <code>vision</code>, <code>md_pdf</code>, <code>maps_service</code> …</li>
+    </ul></div><div><h4>MCP servers (separate processes)</h4><ul>
+      <li><code>MCPManager</code> starts stdio servers per session, discovers their tools and merges them with built-ins: git, GitHub, Exa, fetch, opencode, Playwright, UI design.</li>
+      <li>Anything that leaves Mayday (send, delete, overwrite, exec) passes the file policy and an approval card (X2).</li>
+    </ul></div></div>
+    <div class="io"><b>In:</b> tool name + JSON arguments. <b>Out:</b> JSON result to L3; reads/writes to L7/L8; calls to L9.</div></div>
+  <div class="foot"><span>Mayday · Architecture overview</span><span>7</span></div>
+</section>
+
+<!-- 8. LAYERS IN DETAIL (3/3) -->
+<section class="page" style="padding-top:14mm">
+  <div class="kicker">04 · Layered architecture</div>
+  <h1>Layer by layer (3 of 3)</h1>
+  <div class="rule"></div>
+
+  <div class="L"><div class="hd"><span class="num">L7</span><h3>Memory: Brain V2</h3><span>backend/brain/store.py · capture.py · reflection.py · memory/</span></div>
+    <p>Mayday's long-term knowledge, in SQLite <code>brain.db</code> (WAL mode). Every fact must quote the user's own words, which is what keeps it from inventing things.</p>
+    <div class="g"><div><h4>What is stored</h4><ul>
+      <li><b>Graph</b>: typed nodes (user, person, project, todo, event, concept …) and edges.</li>
+      <li><b>Facts</b>: quote, confidence and supersede history; plus commitments, ideas and nicknames.</li>
+      <li><b>Episodes</b> (daily), <b>persona</b> (weekly), <b>tool log</b>.</li>
+    </ul></div><div><h4>How recall works</h4><ul>
+      <li>Hybrid: FTS5 full-text + IDF keyword ranking + adaptive embeddings, then one step along graph links.</li>
+      <li>Planner, todo and conversation changes sync into the graph automatically.</li>
+      <li>Tools: <code>remember</code>, <code>recall</code>, <code>recall_entity</code>, <code>forget</code>.</li>
+    </ul></div></div>
+    <div class="io"><b>In:</b> captured facts from L3, sync events from L6. <b>Out:</b> context for the Recall step; data for the Brain panel.</div></div>
+
+  <div class="L" style="margin-bottom:2.4mm"><div class="hd"><span class="num">L8</span><h3>Persistence</h3><span>backend/db/database.py · kv.py · core/*_store.py · core/search_index.py</span></div>
+    <p>Each domain owns its own SQLite store, so one feature cannot corrupt another and each can be backed up alone. Old JSON files were imported once and kept as backups.</p>
+    <div class="g"><div><ul>
+      <li><code>mayday.db</code>: conversations and the monthly operation log.</li>
+      <li>Planner, projects, research, Gmail and music databases next to it.</li>
+    </ul></div><div><ul>
+      <li>Folders: uploads, PDFs, screenshots, research topics and outputs.</li>
+      <li>Unified search: trigram inverted index + trie + TF-IDF (50–700× faster than a scan).</li>
+    </ul></div></div>
+    <div class="io"><b>In/Out:</b> reads and writes from L2 (panels), L6 (tools) and X1 (background jobs).</div></div>
+
+  <div class="L" style="margin-bottom:2.4mm"><div class="hd"><span class="num">L9</span><h3>External services</h3><span>reached only through L5 and L6</span></div>
+    <p>Gmail API, Google Maps, Exa search, arXiv and scholarly sources, GitHub, YouTube Music and yt-dlp, Deepgram, OpenAI realtime, wttr.in weather, Telegram. Text that comes back from mail or the web is marked <b>tainted</b> for the rest of the turn.</p></div>
+
+  <div class="L" style="margin-bottom:2.4mm"><div class="hd"><span class="num">X1</span><h3>Background mind (cross-cutting)</h3><span>core/scheduler.py · brain/proactive.py · reflection.py · budget.py</span></div>
+    <ul>
+      <li><b>Scheduler</b>, started by <code>main.py</code>, ticks every minute: reminders, digests, Gmail sync, commute "leave now" alerts.</li>
+      <li><b>Reflection</b>: nightly it resolves contradictions, expires stale items, merges duplicates and writes episodes; weekly it writes the persona, each line backed by a memory.</li>
+      <li><b>Proactive layer</b>: signals (focus, idle, urgency) → timing → prep and follow-up questions, suggestion chips, ready tray. Ignored suggestions teach it to stay quiet.</li>
+      <li><b>Budget</b>: a daily ceiling (250 by default) on background model calls.</li>
+    </ul></div>
+
+  <div class="L" style="margin-bottom:0"><div class="hd"><span class="num">X2</span><h3>Safety (cross-cutting)</h3><span>core/mail_taint.py · approval_gate.py · file_policy.py · file_confirm.py</span></div>
+    <ul>
+      <li><b>Origin check</b> at L2 · <b>taint gate</b>: mail/web text cannot trigger risky tools in the same turn.</li>
+      <li><b>Approval cards</b> with a one-time code for send, delete, overwrite and exec · <b>file policy</b> blocks secrets, system folders and Mayday's own code.</li>
+      <li><b>Redaction</b> of phone numbers, IDs and account numbers before prompts reach L5.</li>
+    </ul></div>
+  <div class="foot"><span>Mayday · Architecture overview</span><span>8</span></div>
+</section>
+
+<!-- 6. HOW IT THINKS -->
+<section class="page">
+  <div class="kicker">05 · Reasoning</div>
+  <h1>How far Mayday can think</h1>
+  <div class="rule"></div>
+  <p class="lead">Mayday thinks on two clocks: <b>inside a turn</b>, when you ask for something, and <b>between turns</b>, in the background, when nobody is asking.</p>
+
+  <h2>Inside a turn: the five-step loop</h2>
+  <div class="flow">
+    <div class="step"><b>STEP 1</b><h3>Recall</h3><p>Your profile, today's plan, what you are waiting on, and up to 8 relevant memories. Pronouns like "him" are resolved. No model call is needed.</p></div>
+    <div class="step"><b>STEP 2</b><h3>Route</h3><p>Intent is classified and up to 30 tools are chosen, plus <b style="color:#fff">tool_search</b> for anything missing.</p></div>
+    <div class="step"><b>STEP 3</b><h3>Act</h3><p>The model calls tools, reads the results and decides again, for up to 20 rounds per turn, for multi-step jobs.</p></div>
+    <div class="step"><b>STEP 4</b><h3>Reply</h3><p>The answer streams token by token, as text or as interactive cards: tables, charts, buttons.</p></div>
+    <div class="step"><b>STEP 5</b><h3>Capture</h3><p>After the reply, one cheap check decides whether anything new was said, and only quoted facts are stored.</p></div>
+  </div>
+
+  <h2>Between turns: the background mind</h2>
+  <div class="two">
+    <ul>
+      <li><b>Nightly reflection.</b> Finds contradictions, expires stale items, merges duplicate people, and writes a summary of each day (decisions, open loops, mood).</li>
+      <li><b>Weekly persona.</b> A short profile of you, where every line must cite a real memory. Lines without a source are dropped.</li>
+      <li><b>Watchers.</b> New mail is triaged, promises in sent mail become commitments, and replies you owe are surfaced.</li>
+    </ul>
+    <ul>
+      <li><b>Anticipation.</b> About 30 hours before an exam or meeting, Mayday asks if you are prepared and offers help. Afterwards it asks how it went.</li>
+      <li><b>Timing.</b> Focus, idle and quiet-hour signals decide <i>when</i> to speak. Ignored suggestions teach it to stay quiet.</li>
+      <li><b>Budget.</b> Background model calls have a daily ceiling (250 by default), so the mind never runs away with cost.</li>
+    </ul>
+  </div>
+
+  <h2>Depth of autonomy</h2>
+  <div class="levels">
+    <div class="lvl"><div class="n">1</div><h3>Answers</h3><p>Answers questions using memory and live data such as the planner, mail, weather and the web.</p></div>
+    <div class="lvl"><div class="n">2</div><h3>Does tasks</h3><p>Runs multi-step jobs with tools: research reports, building a site, analysing a file.</p></div>
+    <div class="lvl"><div class="n">3</div><h3>Anticipates</h3><p>Prepares, follows up and suggests without being asked, at the right moment.</p></div>
+    <div class="lvl" style="border-color:#bbf7d0;background:var(--green-bg)"><div class="n">4</div><h3>Acts outward</h3><p>Sending, deleting and running code always stop for your yes. This limit is on purpose.</p></div>
+  </div>
+
+  <div class="box" style="margin-top:4mm"><b>Its limits, honestly:</b> Mayday reasons as well as the model behind it. It sees at most about 30 tools per turn and 20 tool rounds per answer. Its memory is only as good as what you told it, and every fact is traceable to your own words. It will not invent an email address, a fact or a source.</div>
+  <div class="foot"><span>Mayday · Architecture overview</span><span>9</span></div>
+</section>
+
+<!-- 7. STACK -->
+<section class="page">
+  <div class="kicker">06 · Technology</div>
+  <h1>Stack and numbers</h1>
+  <div class="rule"></div>
+  <table>
+    <tr><th>Area</th><th>Choice</th></tr>
+    <tr><td>Backend</td><td>Python 3.11+, FastAPI, uvicorn; run as a Windows service (NSSM) on port 8771</td></tr>
+    <tr><td>Front end</td><td>React 18, TypeScript, Vite, Tailwind CSS, motion, lucide icons; Electron shell</td></tr>
+    <tr><td>Streaming</td><td>WebSocket <code>/ws/chat</code>, token by token, with tool and UI-card events</td></tr>
+    <tr><td>Models</td><td>LLM gateway: Ollama local and cloud, OpenAI, OpenRouter; embeddings with <code>nomic-embed-text</code></td></tr>
+    <tr><td>Memory</td><td>SQLite <code>brain.db</code> (WAL, FTS5, embeddings): graph, facts, episodes, persona</td></tr>
+    <tr><td>Storage</td><td>SQLite per store (conversations, operations, planner, projects, research, Gmail, music)</td></tr>
+    <tr><td>Search</td><td>Trigram inverted index, trie prefix tree and TF-IDF ranker (50–700× faster than a linear scan)</td></tr>
+    <tr><td>Voice</td><td>Web Speech API, Deepgram TTS (browser fallback), OpenAI realtime</td></tr>
+    <tr><td>Browser automation</td><td>Playwright (local and MCP), Selenium MCP</td></tr>
+    <tr><td>Integrations</td><td>Gmail API, Google Maps, Exa, GitHub, YouTube Music, Telegram, wttr.in</td></tr>
+    <tr><td>Rich replies</td><td>OpenUI cards rendered in chat; Markdown with GFM and code highlighting</td></tr>
+    <tr><td>Remote access</td><td>Tailscale: the phone reaches the laptop securely without opening ports</td></tr>
+  </table>
+
+  <h2>By the numbers</h2>
+  <div class="levels">
+    <div class="lvl"><div class="n">179</div><h3>Built-in tools</h3><p>Plus 7 MCP servers merged in per session.</p></div>
+    <div class="lvl"><div class="n">315</div><h3>Python files</h3><p>Backend: API, core, brain, functions, Telegram, voice.</p></div>
+    <div class="lvl"><div class="n">113</div><h3>TS / TSX files</h3><p>React front end: panels, hooks, OpenUI library.</p></div>
+    <div class="lvl"><div class="n">1,392</div><h3>Tests passing</h3><p>Across 93 test files, plus brain and research evaluation suites.</p></div>
+  </div>
+
+  <h2>Where to read more</h2>
+  <p class="muted" style="font-size:9.3pt"><code>docs/brain.md</code> (memory) · <code>docs/llm-gateway.md</code> (models) · <code>docs/storage.md</code> (data) · <code>docs/deployment.md</code> (running 24/7) · <code>docs/api-endpoints.md</code> (REST and WebSocket) · <code>docs/status-log.md</code> (every feature, with dates)</p>
+  <div class="foot"><span>Mayday · Architecture overview</span><span>10</span></div>
+</section>
+
+</body>
+</html>
