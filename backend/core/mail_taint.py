@@ -36,6 +36,8 @@ SAFE_WHILE_TAINTED = MAIL_READ_TOOLS | frozenset({
     # reading Mayday's own memory and history (remember/forget left out: no planting facts from a mail)
     "recall", "recall_entity", "person_brief", "get_conversations", "get_conversation_history",
     "query_operations", "unified_search", "set_status", "ask_user", "record_answer", "tool_search",
+    # writes a plan only; nothing is built until the user approves in a new message (cc_approve_plan stays out)
+    "cc_start_project", "cc_status",
 })
 
 REFUSAL = ("Blocked: this conversation contains email or web text, so tools that reach outside Mayday are switched off for "

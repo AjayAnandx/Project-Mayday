@@ -29,6 +29,13 @@ async def lifespan(app: FastAPI):
     from backend.core.data_store import get_store
     get_store()
     logger.info("Data store initialized")
+    try:  # a build that was running when Mayday stopped has no thread any more
+        from backend.core.claude_supervisor import reset_after_restart
+        from backend.core.project_runner import PROJECTS_DIR as _pdir
+        if (n := reset_after_restart(_pdir)):
+            logger.info("Paused %d Claude Code build(s) interrupted by restart", n)
+    except Exception as _e:
+        logger.warning("Claude Code build reset failed: %s", _e)
     # Person <-> conversation links: new people get linked to their past chats in the
     # background; people that existed before get a one-time link-up (meta flag).
     try:

@@ -325,6 +325,17 @@ def test_400_raises_immediately_no_failover(cfg):
     assert len(calls) == 1  # request bug — other providers not tried
 
 
+def test_404_model_gone_fails_over(cfg):
+    def handler(req, body, n):
+        if n == 1:
+            return httpx.Response(404, json={"error": {"message": "This model is unavailable for free."}})
+        return _ok()
+
+    client, calls = _client("openrouter", cfg, handler)
+    resp = client.chat([{"role": "user", "content": "hi"}], tools=[])
+    assert resp.status_code == 200 and len(calls) == 2
+
+
 # ---- streaming parser (OpenRouter SSE quirks) ----
 
 def test_extract_stream_chunk_skips_comments_and_usage_chunk(cfg):

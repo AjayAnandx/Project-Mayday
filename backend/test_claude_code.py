@@ -72,7 +72,7 @@ def _setup(tmp_path, monkeypatch, worker):
 def test_cc_task_retry_then_pass(tmp_path, monkeypatch):
     prompts = []
 
-    def worker(d, prompt, session_id=None):
+    def worker(d, prompt, session_id=None, **kw):
         prompts.append((prompt, session_id))
         if len(prompts) == 2:  # second attempt fixes it
             (d / "ok.txt").write_text("1")
@@ -90,7 +90,7 @@ def test_cc_task_retry_then_pass(tmp_path, monkeypatch):
 def test_cc_task_blocked_after_max_attempts(tmp_path, monkeypatch):
     calls = []
 
-    def worker(d, prompt, session_id=None):
+    def worker(d, prompt, session_id=None, **kw):
         calls.append(1)
         return claude_worker.WorkerResult(ok=True, result="nothing", session_id="s1")
 
@@ -102,7 +102,7 @@ def test_cc_task_blocked_after_max_attempts(tmp_path, monkeypatch):
 def test_cc_task_worker_error_does_not_retry(tmp_path, monkeypatch):
     calls = []
 
-    def worker(d, prompt, session_id=None):
+    def worker(d, prompt, session_id=None, **kw):
         calls.append(1)
         return claude_worker.WorkerResult(ok=False, error="budget hit", session_id="s1")
 
@@ -155,7 +155,7 @@ def test_snapshot_never_commits_deps_or_secrets(tmp_path):
 
 def test_second_task_on_same_project_is_refused(tmp_path, monkeypatch):
     # the "worker" tries to start a second task while the first one holds the project
-    _setup(tmp_path, monkeypatch, lambda d, p, session_id=None: claude_worker.WorkerResult(
+    _setup(tmp_path, monkeypatch, lambda d, p, session_id=None, **kw: claude_worker.WorkerResult(
         ok=False, error=ccf.cc_task("app", "again")))
     out = ccf.cc_task("app", "first")
     assert "already working" in out

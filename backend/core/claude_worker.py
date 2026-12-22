@@ -31,6 +31,7 @@ ALLOWED_TOOLS = (
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _live: dict[str, subprocess.Popen] = {}  # project dir -> running worker, so cc_stop can kill it
 _live_lock = threading.Lock()
+_detached: set[str] = set()  # background builds: survive a closed chat, only cc_stop kills them
 _stopped: set[str] = set()  # dirs whose current run was stopped; cc_task must not commit/push them
 
 
@@ -73,10 +74,11 @@ def check_project_dir(project_dir: Path) -> Path:
     return d
 
 
-def build_command(binary: str, prompt: str, session_id: str | None, cfg: dict) -> list[str]:
+def build_command(binary: str, prompt: str, session_id: str | None, cfg: dict,
+                  budget_usd: float | None = None) -> list[str]:
     cmd = [binary, "-p", prompt, "--output-format", "stream-json", "--verbose",
            "--permission-mode", "acceptEdits", "--allowedTools", ALLOWED_TOOLS,
-           "--max-budget-usd", str(cfg["max_cost_usd_task"])]
+           "--max-budget-usd", f"{min(cfg['max_cost_usd_task'], budget_usd if budget_usd is not None else 1e9):.2f}"]
     if cfg.get("model"):
         cmd += ["--model", cfg["model"]]
     if session_id:
@@ -137,7 +139,7 @@ def stop_all() -> int:
     """Kill every running worker (chat closed / server shutting down).
     shortcut: single user, so closing any chat stops all runs; track the owning session if that changes."""
     with _live_lock:
-        keys = list(_live)
+        keys = [k for k in _live if k not in _detached]
     return sum(stop(Path(k)) for k in keys)
 
 
@@ -147,7 +149,8 @@ def was_stopped(project_dir: Path) -> bool:
 
 
 def run(project_dir: Path, prompt: str, session_id: str | None = None,
-        binary: str | None = None, timeout_s: float | None = None) -> WorkerResult:
+        binary: str | None = None, timeout_s: float | None = None, detached: bool = False,
+        budget_usd: float | None = None) -> WorkerResult:
     cfg = settings()
     if not cfg["enabled"]:
         return WorkerResult(ok=False, error="Claude Code is disabled (claude_code.enabled in config.yaml).")
@@ -159,13 +162,14 @@ def run(project_dir: Path, prompt: str, session_id: str | None = None,
     timeout_s = timeout_s or cfg["run_timeout_min"] * 60
 
     proc = subprocess.Popen(  # ANTHROPIC_API_KEY, if used, arrives via .env -> os.environ
-        build_command(binary, prompt, session_id, cfg), cwd=d,
+        build_command(binary, prompt, session_id, cfg, budget_usd), cwd=d,
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, encoding="utf-8", errors="replace", creationflags=_NO_WINDOW,
     )
     with _live_lock:
         _live[str(d)] = proc
         _stopped.discard(str(d))
+        (_detached.add if detached else _detached.discard)(str(d))
     _register_pid(d, proc.pid)
 
     lines: list[str] = []

@@ -542,6 +542,8 @@ claude_code:            # Mayday supervises headless Claude Code runs (cc_task);
   run_timeout_min: 20
   max_attempts: 3
   max_cost_usd_task: 2  # passed as --max-budget-usd; API-key billing only
+  max_cost_usd_project: 10  # a build pauses and asks when its total cost reaches this
+  auto_approve_plan: false  # true = start building without showing the plan first
   github:               # Mayday's own GitHub account; each project -> private repo, pushed after every passed task
     owner: "maydayishereatwork-cloud"  # Mayday's GitHub username or org; empty = no pushing
     is_org: false       # true if owner is an organization

@@ -481,7 +481,8 @@ PROJECT_INSTRUCTIONS = """
 - To add notes for a RESEARCH TOPIC (create_research), call add_research_note(topic, filename, content) — this writes to the topic's notes folder under the Mayday Research folder, NOT to a project folder. Use search_research(query) to find previously researched topics; promote_research_to_project(topic) turns a research topic into a full project.
 - Projects auto-pause after 30 days of no activity.
 - Conversation IDs are auto-linked to the project — no need to call remember() for that.
-- To WRITE or CHANGE project code, use cc_task(project, task, checks). It hands the task to Claude Code, which reads, edits and tests the code in the project folder. Mayday then runs the checks (e.g. "npm run build", "npx tsc --noEmit", "pytest -q") and sends failures back to Claude Code until they pass. You do not edit code yourself.
+- To build a WHOLE NEW project from the user's idea, call cc_start_project(project, vision). It plans spec.md + tasks and shows the plan. Show the plan to the user and STOP: only after they approve ("go", "looks good") call cc_approve_plan(project). The build then runs in the background (Mayday notifies when done or blocked); answer progress questions with cc_status. Blocked: tell the user the problems, offer cc_feedback(project, hint) + cc_resume, cc_resume(skip_blocked=true), or cc_stop. This approval is the one exception to "don't ask between steps".
+- To CHANGE an existing project, use cc_task(project, task, checks). It hands the task to Claude Code, which reads, edits and tests the code in the project folder. Mayday then runs the checks (e.g. "npm run build", "npx tsc --noEmit", "pytest -q") and sends failures back to Claude Code until they pass. You do not edit code yourself.
 - Write the task as a clear, complete instruction: what to build or change, the stack, the design tokens or spec to follow. One cc_task per coherent piece of work.
 - If cc_task returns BLOCKED, tell the user the problems and ask: retry with a hint, skip, or stop. cc_stop(project) stops a running task.
 
@@ -551,14 +552,11 @@ RULES:
 Update task status to 'completed' when design_spec.md is written.
 
 **PHASE 3: BUILD** (task type: build) — Claude Code writes the code
-3a. Optional: scaffold_ui_project(name, description, components, animation) for a Vite + React + Tailwind v4 base.
-3b. cc_task(project, task=<full build instruction>, checks=["npm install", "npx tsc --noEmit", "npm run build"]).
-    The task text MUST include: the pages/sections and components from design_spec.md, the design tokens,
-    and these rules: Tailwind v4 (src/index.css starts with @import "tailwindcss"; vite.config.ts uses @tailwindcss/vite),
-    src/vite-env.d.ts present, typed props, import from 'motion' not 'framer-motion', no unused dependencies.
-    Split very large builds into a few cc_task calls (layout first, then each page).
-3c. If BLOCKED: tell the user the problems and ask how to continue.
-3d. Complete: update_task_status('completed', Claude Code's summary).
+3a. cc_start_project(project, vision=<everything from Phases 0-2: pages, sections, features, design tokens from design_spec.md, stack:
+    Vite + React + TypeScript + Tailwind v4 with @import "tailwindcss" and @tailwindcss/vite, typed props, 'motion' not 'framer-motion'>).
+3b. Show the plan and wait for the user's approval, then cc_approve_plan(project). This is the one place you wait.
+3c. Tell the user the build runs in the background and they will be notified; use cc_status when asked.
+3d. When it finishes: update_task_status('completed', the build report).
 
 RULES:
 - Phase 0 is exactly ONE message. Ask ALL questions then proceed autonomously.
@@ -658,7 +656,8 @@ CORE_TOOL_NAMES = {
     # File access
     "read_file", "write_file", "append_file", "list_directory",
     "get_weather",
-    "cc_task", "cc_stop",
+    "cc_task", "cc_stop", "cc_start_project", "cc_approve_plan", "cc_status",
+    "cc_pause", "cc_resume", "cc_feedback",
     # Skill suggestion
     "suggest_skill",
     # PDF document tools
@@ -734,7 +733,8 @@ PROJECT_TOOL_NAMES = {
     "create_project", "resume_project", "list_projects",
     "update_project_status", "add_project_note",
     "add_project_task", "update_task_status", "list_project_tasks", "get_task_result",
-    "cc_task", "cc_stop",
+    "cc_task", "cc_stop", "cc_start_project", "cc_approve_plan", "cc_status",
+    "cc_pause", "cc_resume", "cc_feedback",
     "sandbox_start", "sandbox_exec", "sandbox_stop", "sandbox_status",
     "sandbox_write_file", "sandbox_read_file", "sandbox_delete_file", "sandbox_list_files",
     "sandbox_sync_from_host", "sandbox_sync_to_host", "list_host_projects",

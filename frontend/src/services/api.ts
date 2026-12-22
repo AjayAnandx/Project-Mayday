@@ -8,6 +8,7 @@ import type { DataImportFile, DataImportParseResult, ChartOutput } from '../type
 import type { ResearchProject, ResearchDataPoint } from '../types/research'
 import type { Claim, Preset, RunBudget, RunDetail, RunSummary, Source } from '../types/research-run'
 import type { Project, ProjectDataPoint } from '../types/project'
+import type { Build, BuildAction } from '../types/build'
 import type { GmailMessages, GmailStatus, Mailbox, MailCategory, MailThread, StyleProfile, BackfillState, MailClient } from '../types/gmail'
 import type {
   PlannerItem, PlannerItemInput, PlannerView, Person, PersonDetail, PlannerSummary,
@@ -215,6 +216,11 @@ export const api = {
 
   listProjectOutputs: (projectId: string) =>
     request<ChartOutput[]>(`/projects/${projectId}/outputs`),
+
+  // Claude Code builds
+  listBuilds: () => request<Build[]>('/projects/builds/all'),
+  buildAction: (projectId: string, action: BuildAction) =>
+    request<{ message: string }>(`/projects/${projectId}/build/${action}`, { method: 'POST' }),
   // Todos
   listTodos: (includeCompleted = true, q = '') =>
     request<Todo[]>(`/todos?include_completed=${includeCompleted}&q=${encodeURIComponent(q)}`),

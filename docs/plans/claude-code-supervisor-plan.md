@@ -1,6 +1,6 @@
 # Mayday as Claude Code Supervisor — Implementation Plan
 
-Date: 2026-12-21 · Status: Phase 1 + review layers 1-2 + `cc_task`/`cc_stop` built 2026-12-22; opencode removed
+Date: 2026-12-21 · Status: built 2026-12-22 (all phases; see docs/status-log.md). Deviations: branch per task instead of worktree, no screenshot review
 
 ## Goal
 

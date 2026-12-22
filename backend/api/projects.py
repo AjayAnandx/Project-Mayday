@@ -112,3 +112,36 @@ def generate_chart(project_id: str, body: ChartGenerate):
     if "error" in result:
         raise HTTPException(status_code=400, detail=result["error"])
     return result
+
+
+# ── Claude Code builds (supervisor) ──────────────────────────────────────────
+def _build_dir(project: dict):
+    from backend.core.project_runner import PROJECTS_DIR
+    return PROJECTS_DIR / project.get("folder", "")
+
+
+@router.get("/builds/all")
+def list_builds():
+    """Every project that has a Claude Code build, newest first."""
+    from backend.core import claude_supervisor as sup
+    out = []
+    for p in get_project_store().list_projects():
+        d = _build_dir(p)
+        st = sup.load_state(d) if p.get("folder") else None
+        if st:
+            out.append({"project_id": p["id"], "name": p["name"], "running": sup.is_running(d), **st})
+    return sorted(out, key=lambda b: b.get("updated_at", ""), reverse=True)
+
+
+@router.post("/{project_id}/build/{action}")
+def build_action(project_id: str, action: str):
+    from backend.functions import claude_code_functions as ccf
+    p = get_project_store().get_project(project_id)
+    if not p:
+        raise HTTPException(404, "Project not found")
+    fns = {"approve": ccf.cc_approve_plan, "pause": ccf.cc_pause, "resume": ccf.cc_resume, "stop": ccf.cc_stop,
+           "skip": lambda name: ccf.cc_resume(name, skip_blocked=True)}
+    if action not in fns:
+        raise HTTPException(400, f"action must be one of {sorted(fns)}")
+    return {"message": fns[action](p["name"])}
+

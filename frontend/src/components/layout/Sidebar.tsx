@@ -1,7 +1,7 @@
-import { LayoutDashboard, MessageSquare, CalendarCheck, BrainCircuit, Headphones, Plus, Search, FileText, Database, FlaskConical } from 'lucide-react'
+import { LayoutDashboard, MessageSquare, CalendarCheck, BrainCircuit, Headphones, Plus, Search, FileText, Database, FlaskConical, Hammer } from 'lucide-react'
 import { cn } from '../../lib/utils'
 
-export type Page = 'dashboard' | 'chat' | 'planner' | 'brain' | 'voice' | 'documents' | 'data' | 'research'
+export type Page = 'dashboard' | 'chat' | 'planner' | 'brain' | 'voice' | 'documents' | 'data' | 'research' | 'builds'
 
 interface SidebarProps {
   currentPage: Page
@@ -18,6 +18,7 @@ const navItems: { page: Page; icon: typeof MessageSquare; label: string }[] = [
   { page: 'planner', icon: CalendarCheck, label: 'Planner' },
   { page: 'documents', icon: FileText, label: 'Docs' },
   { page: 'research', icon: FlaskConical, label: 'Research' },
+  { page: 'builds', icon: Hammer, label: 'Builds' },
   { page: 'data', icon: Database, label: 'Data' },
   { page: 'brain', icon: BrainCircuit, label: 'Brain' },
 ]

@@ -239,7 +239,9 @@ def post_with_fallback(http: httpx.Client, chain: list[ProviderSpec], messages,
             except httpx.HTTPStatusError as e:
                 perr, retryable = classify_http_error(spec.name, e)
                 last_error = perr
-                if perr.status_code in (400, 404, 422):
+                # 400/422 = our request is wrong, same everywhere. 404 = this provider lacks the model
+                # (e.g. an OpenRouter free model withdrawn): the next provider can still answer.
+                if perr.status_code in (400, 422):
                     raise perr from e
                 if retryable and retry_same and attempts == 1:
                     delay = _retry_after_seconds(e.response)

@@ -13,6 +13,7 @@ import { VoiceMode } from './components/voice/VoiceMode'
 import { DocumentPanel } from './components/documents/DocumentPanel'
 import { AnalysisPanel } from './components/data/AnalysisPanel'
 import { ResearchPanel } from './components/research/ResearchPanel'
+import { BuildsPanel } from './components/builds/BuildsPanel'
 import { CardPanel } from './components/chat/CardPanel'
 import { PlayerBar } from './components/player/PlayerBar'
 import { PlayerQueue } from './components/player/PlayerQueue'
@@ -136,6 +137,7 @@ function AppContent() {
         {currentPage === 'documents' && <DocumentPanel />}
         {currentPage === 'data' && <AnalysisPanel />}
         {currentPage === 'research' && <ResearchPanel />}
+        {currentPage === 'builds' && <BuildsPanel />}
         {currentPage === 'voice' && <VoiceMode onExit={() => setCurrentPage('dashboard')} />}
         {panelCard && currentPage === 'chat' && (
           <div className="absolute inset-y-0 right-0 w-[560px] max-w-full z-20 border-l border-white/[0.06] shadow-2xl">

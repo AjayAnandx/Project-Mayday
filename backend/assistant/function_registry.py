@@ -37,7 +37,9 @@ from backend.functions.project_functions import (
     add_project_task, update_task_status, list_project_tasks,
     get_task_result,
 )
-from backend.functions.claude_code_functions import cc_task, cc_stop
+from backend.functions.claude_code_functions import (
+    cc_task, cc_stop, cc_start_project, cc_approve_plan, cc_status, cc_pause, cc_resume, cc_feedback,
+)
 from backend.functions.document_functions import (
     upload_pdf, read_pdf, search_pdfs, list_pdfs, delete_pdf, rename_pdf,
     convert_md_to_pdf, locate_and_prepare_file,
@@ -1143,8 +1145,56 @@ LOCAL_TOOL_DEFINITIONS = [
     {
         "type": "function",
         "function": {
+            "name": "cc_start_project",
+            "description": "Plan a WHOLE NEW project from the user's vision: Mayday writes spec.md and 3-12 tasks for Claude Code and shows the plan. Nothing is built until the user approves (cc_approve_plan). Creates the project if needed.",
+            "parameters": {"type": "object", "properties": {"project": {"type": "string", "description": "Project name"}, "vision": {"type": "string", "description": "What the user wants built, in full: features, look, stack, audience"}}, "required": ["project", "vision"]},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "cc_approve_plan",
+            "description": "Start building an approved plan in the background. Call ONLY after the user explicitly approves the plan. Mayday notifies when it is done or needs the user.",
+            "parameters": {"type": "object", "properties": {"project": {"type": "string", "description": "Project name"}}, "required": ["project"]},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "cc_status",
+            "description": "Progress of a Claude Code build: each task's status, attempts, reviewer score, cost, problems and the final report.",
+            "parameters": {"type": "object", "properties": {"project": {"type": "string", "description": "Project name"}}, "required": ["project"]},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "cc_pause",
+            "description": "Pause a running build after the current task.",
+            "parameters": {"type": "object", "properties": {"project": {"type": "string", "description": "Project name"}}, "required": ["project"]},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "cc_resume",
+            "description": "Continue a paused or blocked build. skip_blocked=true skips the blocked task instead of retrying it.",
+            "parameters": {"type": "object", "properties": {"project": {"type": "string", "description": "Project name"}, "skip_blocked": {"type": "boolean"}}, "required": ["project"]},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "cc_feedback",
+            "description": "Give a build the user's feedback: a hint for a blocked task, or a change request that becomes new tasks. Then cc_resume.",
+            "parameters": {"type": "object", "properties": {"project": {"type": "string", "description": "Project name"}, "feedback": {"type": "string"}}, "required": ["project", "feedback"]},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "cc_stop",
-            "description": "Stop a running Claude Code task in a project",
+            "description": "Stop a running Claude Code task or background build in a project",
             "parameters": {
                 "type": "object",
                 "properties": {"project": {"type": "string", "description": "Project name"}},
@@ -2778,6 +2828,12 @@ FUNCTION_MAP = {
     "get_task_result": get_task_result,
     "cc_task": cc_task,
     "cc_stop": cc_stop,
+    "cc_start_project": cc_start_project,
+    "cc_approve_plan": cc_approve_plan,
+    "cc_status": cc_status,
+    "cc_pause": cc_pause,
+    "cc_resume": cc_resume,
+    "cc_feedback": cc_feedback,
     "create_todo": create_todo,
     "update_todo": update_todo,
     "delete_todo": delete_todo,
@@ -3002,6 +3058,12 @@ _PARAM_ALIASES: dict[str, dict[str, str]] = {
     "get_task_result": {"project": "name", "project_name": "name"},
     "cc_task": {"name": "project", "project_name": "project", "prompt": "task", "instruction": "task"},
     "cc_stop": {"name": "project", "project_name": "project"},
+    "cc_start_project": {"name": "project", "project_name": "project", "description": "vision", "idea": "vision", "request": "vision"},
+    "cc_approve_plan": {"name": "project", "project_name": "project"},
+    "cc_status": {"name": "project", "project_name": "project"},
+    "cc_pause": {"name": "project", "project_name": "project"},
+    "cc_resume": {"name": "project", "project_name": "project", "skip": "skip_blocked"},
+    "cc_feedback": {"name": "project", "project_name": "project", "text": "feedback", "hint": "feedback", "message": "feedback"},
     "add_research_note": {"project": "topic", "topic_name": "topic", "file_name": "filename", "title": "filename"},
     "fan_hypothesis": {"project": "topic", "topic_name": "topic", "hypothesis": "hypotheses", "parent": "parent_task_id", "parent_id": "parent_task_id"},
     "update_research_task_status": {"project": "topic", "topic_name": "topic", "id": "task_id", "title": "task_id", "name": "task_id"},

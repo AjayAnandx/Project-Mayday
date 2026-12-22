@@ -109,6 +109,15 @@ OVERRIDES: dict[str, str] = {
                "Zips folders and large files automatically. Use for 'send me / get me that file'. Use fs_find first.",
 
     # ---- projects / build -------------------------------------------------------------------
+    "cc_start_project": (
+        "Plan a whole NEW software project for Claude Code to build: spec + task list shown for approval. Use for "
+        "'build me a …', 'make an app that …'. Don't use to change an existing project (cc_task). "
+        "Example: cc_start_project(project='habit-tracker', vision='habit tracker with streaks, dark UI')."),
+    "cc_task": (
+        "One coding change in an existing project, done by Claude Code with checks and retries. Use for 'fix …', "
+        "'add … to my site', 'change the colors'. Don't use for a whole new project (cc_start_project)."),
+    "cc_approve_plan": "Start the build after the user explicitly approves a cc_start_project plan ('go', 'looks good').",
+    "cc_status": "Where a Claude Code build stands: 'how is the build going', 'is my app done'.",
     "create_project": "Start a new project (name, optional description and tasks). Use when the user begins "
                       "something new to build or track. If it may already exist, list_projects / resume_project "
                       "first.",
