@@ -27,7 +27,7 @@ REALTIME_CALLS_URL = "https://api.openai.com/v1/realtime/calls"
 
 # Thin interactive slice: fast, single-turn, read-mostly tools the realtime
 # session may call directly. Everything else escalates to the worker, which
-# owns the full ToolRouter + MCP + skills + opencode/sandbox tool loop.
+# owns the full ToolRouter + MCP + skills + Claude Code/sandbox tool loop.
 # Must stay << OpenAI's 128-tool limit (11 interactive + 3 worker-control).
 INTERACTIVE_TOOL_NAMES = frozenset({
     "get_weather",
@@ -148,7 +148,7 @@ def is_worker_control_tool(tool_name: str) -> bool:
 # Prefixes that ALWAYS escalate even if a same-named tool sneaks into the
 # interactive set (multi-step / side-effecting / long-running families).
 HEAVY_TOOL_PREFIXES = (
-    "opencode_",
+    "cc_",
     "sandbox_",
     "Playwright_",
     "scaffold_",

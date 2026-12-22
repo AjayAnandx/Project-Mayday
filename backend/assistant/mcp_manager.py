@@ -9,7 +9,7 @@ logger = logging.getLogger(__name__)
 
 MCP_CONNECT_TIMEOUT = 15  # seconds (eager servers)
 MCP_LAZY_CONNECT_TIMEOUT = 45  # seconds (lazy servers: Chrome/selenium startup)
-MCP_TOOL_CALL_TIMEOUT = 130  # seconds (slightly above opencode subprocess 120s)
+MCP_TOOL_CALL_TIMEOUT = 130  # seconds (slightly above a 120s subprocess tool)
 
 
 class MCPManager:
@@ -68,6 +68,17 @@ class MCPManager:
                 "_mcp_server": name,
             })
         logger.info("Added %d static tool definitions for lazy server '%s'", len(tool_defs), name)
+
+    def add_default_static_tools(self, servers: dict):
+        """Known tool lists for lazy servers, so they are routable before their process starts.
+        One place for chat, voice and Telegram (they used to keep three copies that drifted)."""
+        from backend.assistant.fetch_tools import FETCH_TOOL_DEFINITIONS
+        from backend.assistant.function_registry import UI_LAYOUTS_TOOL_DEFINITIONS, MAGIC_UI_TOOL_DEFINITIONS
+        known = {"fetch": FETCH_TOOL_DEFINITIONS, "ui-layouts": UI_LAYOUTS_TOOL_DEFINITIONS,
+                 "magic-ui": MAGIC_UI_TOOL_DEFINITIONS}
+        for name, cfg in (servers or {}).items():
+            if (cfg or {}).get("lazy") and name in known:
+                self.add_static_tools(name, known[name])
 
     async def _ensure_connected(self, name: str):
         if name in self._sessions:

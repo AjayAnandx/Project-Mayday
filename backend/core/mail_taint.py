@@ -13,7 +13,10 @@ from __future__ import annotations
 MAIL_READ_TOOLS = frozenset({"gmail_list", "gmail_read", "gmail_search", "gmail_thread"})
 # Tools that put text from the open web into the context. They taint the rest of their own turn only
 # (mail taints every turn while it is in history); while only web-tainted, more web reads stay allowed.
-# shortcut: an injected page stays in history for later turns, which are not gated; extend if that bites.
+# shortcut: an injected page stays in history for later turns, which are not gated. Kept on purpose: the website
+# build flow researches the web and then calls cc_task in the same chat, so persisting web taint would block every
+# build. The code-running path is closed instead by needs_approval (no inline code, no unknown npx/pip packages run
+# unasked). Extend this if a later-turn injection gets through that gate.
 WEB_READ_TOOLS = frozenset({
     "web_search_and_fetch", "extract_data_from_sources", "capture_page_screenshot",
     "check_element_sandbox", "visual_diff_sandbox",

@@ -106,7 +106,7 @@ def resume_project(name: str = "", project: str = "") -> str:
         lines.append(f"Tokens: {rt_tu}  Cost: ${rt_cost:.4f}")
     handles = project_obj.get("process_handles", [])
     if handles:
-        lines.append(f"Live processes: {handles} (use opencode_stop to kill orphaned dev servers)")
+        lines.append(f"Live processes: {handles} (use cc_stop for a running Claude Code task)")
 
     kg = get_graph()
     node = kg.get_node_by_label(f"project:{project_obj['name']}")

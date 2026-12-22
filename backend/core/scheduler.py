@@ -83,7 +83,8 @@ def _auto_draft_nudge(item_id: str) -> bool:
 class Scheduler:
     def __init__(self):
         self._seen_gmail: set[str] = set()
-        self._queue: asyncio.Queue[dict] = asyncio.Queue()
+        self._queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=BROADCAST_KEEP)  # bounded: nobody may be reading
+        self._queue_loop: asyncio.AbstractEventLoop | None = None  # set by the /ws reader
         self._lock = threading.Lock()
         self._fired_notifications: list[dict] = []   # legacy drain-on-read buffer
         self._broadcast: list[tuple[int, dict]] = []  # (seq, notification) for multi-client reads
@@ -134,6 +135,7 @@ class Scheduler:
 
     # ── delivery ─────────────────────────────────────────────────────────────
     def get_queue(self) -> asyncio.Queue:
+        self._queue_loop = asyncio.get_running_loop()
         return self._queue
 
     def get_fired_notifications(self) -> list[dict]:
@@ -174,9 +176,16 @@ class Scheduler:
             self._broadcast.append((self._seq, n))
             del self._broadcast[:-BROADCAST_KEEP]
             self._fired_notifications.append(n)
+            del self._fired_notifications[:-BROADCAST_KEEP]  # the UI polls _broadcast; this list may never be drained
+        loop = self._queue_loop
+        if loop is not None and not loop.is_closed():
+            # _deliver also runs on worker threads (Telegram, voice); asyncio.Queue is loop-only
+            loop.call_soon_threadsafe(self._put_queue, n)
+
+    def _put_queue(self, n: dict):
         try:
             self._queue.put_nowait(n)
-        except Exception:
+        except asyncio.QueueFull:
             pass
 
     def fire_notification(self, title: str, body: str, category: str = "event_reminder", action_page: str = "chat",

@@ -13,6 +13,7 @@ Times are stored as naive LOCAL wall-clock strings:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 import uuid
@@ -28,6 +29,8 @@ STATUSES = ("open", "done", "cancelled")
 VIEWS = ("inbox", "today", "upcoming", "waiting", "done", "all", "calendar")
 DEFAULT_EVENT_REMINDER_MIN = 30
 OVERDUE_ALERT_HOUR = 9
+logger = logging.getLogger(__name__)
+KEEP_COMPLETIONS = 200                  # completion history kept per item; done_count keeps the real total
 ALERT_GRACE = timedelta(hours=6)       # never fire alerts older than this (no floods after downtime)
 FIRED_RETENTION = timedelta(days=21)
 
@@ -173,8 +176,15 @@ class PlannerStore:
         self._written[table] = dict(current)
 
     def _save(self):
-        self._sync("items", {i: json.dumps(v, ensure_ascii=False) for i, v in self._items.items()})
-        self._sync("fired", self._fired)
+        try:
+            self._sync("items", {i: json.dumps(v, ensure_ascii=False) for i, v in self._items.items()})
+            self._sync("fired", self._fired)
+        except Exception:
+            # Memory must not run ahead of disk: after a restart a "done" item or a fired alert
+            # would come back (duplicate nudges and draft replies). Drop the unsaved change.
+            logger.exception("Planner save failed; reloading from database")
+            self._load()
+            raise
 
     def _save_people(self):
         self._sync("people", {i: json.dumps(v, ensure_ascii=False) for i, v in self._people.items()})
@@ -334,10 +344,15 @@ class PlannerStore:
             field = _anchor_field(item)
             anchor, has_time = parse_time(item.get(field))
             if rule and anchor:
+                # Legacy rules saved without a pinned day: pin (and keep) it now, so the item
+                # and the calendar view agree instead of drifting to the 28th.
+                rule = item["recurrence"] = rec.pin_day(rule, anchor)
                 completed_at = now_local()
-                nxt = rec.advance(anchor, rule, completed_at, len(item.get("completions", [])))
-                item.setdefault("completions", []).append(
-                    {"at": _utc_stamp(), "due": item.get(field)})
+                done = int(item.get("done_count", len(item.get("completions", []))))
+                nxt = rec.advance(anchor, rule, completed_at, done)
+                item["done_count"] = done + 1
+                item["completions"] = (item.get("completions") or [])[-(KEEP_COMPLETIONS - 1):] + [
+                    {"at": _utc_stamp(), "due": item.get(field)}]
                 if nxt is not None:
                     shift = nxt - anchor
                     item[field] = _fmt(nxt, has_time)

@@ -40,7 +40,8 @@ def test_tool_budget_phase1():
     # 131 music-merge + 9 gmail + 9 maps = 149; Planner V2: -12 todo/event/reminder + 11 plan_* = 148
     # Research flow: + research_start/status/claims/sources/export/add_pdf/cite/hypotheses = 156
     # File manager: + 12 fs_* tools = 168
-    assert len(defs) == 168, f"expected 168 defs, got {len(defs)}"
+    # Claude Code supervisor: + cc_task, cc_stop = 170
+    assert len(defs) == 170, f"expected 170 defs, got {len(defs)}"
 
 
 def test_retired_music_names_gone_from_defs():

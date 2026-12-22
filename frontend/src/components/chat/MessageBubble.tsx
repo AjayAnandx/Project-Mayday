@@ -51,7 +51,7 @@ export function MaydayAvatar({ size = 'md', pulse = false }: { size?: 'sm' | 'md
 
 const TOOL_FAMILIES: [prefix: string, label: string][] = [
   ['plan_', 'Planner'], ['gmail_', 'Gmail'], ['maps_', 'Maps'], ['music_', 'Music'], ['video_', 'Video'],
-  ['opencode_', 'Code'], ['git_', 'Git'], ['sandbox_', 'Sandbox'], ['playwright_', 'Browser'],
+  ['cc_', 'Claude Code'], ['git_', 'Git'], ['sandbox_', 'Sandbox'], ['playwright_', 'Browser'],
   ['research', 'Research'], ['web_search', 'Web search'], ['web_fetch', 'Web'], ['recall', 'Memory'],
   ['remember', 'Memory'], ['forget', 'Memory'], ['delete_entity', 'Memory'], ['add_project', 'Projects'],
   ['create_project', 'Projects'], ['list_project', 'Projects'], ['update_task', 'Projects'],

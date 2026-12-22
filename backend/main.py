@@ -1,6 +1,7 @@
 import logging
 import os
 import asyncio
+import ipaddress
 import re
 
 from contextlib import asynccontextmanager
@@ -104,7 +105,23 @@ app = FastAPI(title="Mayday Backend", version="1.0.0", lifespan=lifespan)
 
 ALLOWED_ORIGINS = ["http://localhost:5173", "http://localhost:5174", "http://localhost:8771",
                    "http://localhost:8772", "file://"]
-ALLOWED_ORIGIN_RE = r"http://(100\.\d+\.\d+\.\d+:\d+|.*\.ts\.net(?::\d+)?)"
+# Only this user's own tailnet (server.tailnet in config.yaml), never any *.ts.net name.
+_TAILNET = re.escape(str((_load_config().get("server") or {}).get("tailnet") or "").strip(".")) or "no-tailnet.invalid"
+ALLOWED_ORIGIN_RE = rf"http://(100\.\d+\.\d+\.\d+:\d+|[a-z0-9-]+\.{_TAILNET}(?::\d+)?)"
+# The service listens on 0.0.0.0 for Tailscale; only this PC and the tailnet may call it.
+_TRUSTED_NETS = [ipaddress.ip_network(n) for n in ("127.0.0.0/8", "::1/128", "100.64.0.0/10", "fd7a:115c:a1e0::/48")]
+
+
+def client_allowed(host: str | None) -> bool:
+    """Refuse other machines on the LAN/Wi-Fi: there is no login, so network position is the gate."""
+    if host in (None, "testclient"):  # in-process callers / FastAPI TestClient
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return any(ip in n for n in _TRUSTED_NETS)
 
 
 def origin_allowed(origin: str | None) -> bool:
@@ -123,7 +140,8 @@ class OriginGuard:
     async def __call__(self, scope, receive, send):
         if scope["type"] in ("http", "websocket"):
             origin = dict(scope.get("headers") or []).get(b"origin")
-            if not origin_allowed(origin.decode("latin-1") if origin else None):
+            client = (scope.get("client") or (None,))[0]
+            if not client_allowed(client) or not origin_allowed(origin.decode("latin-1") if origin else None):
                 if scope["type"] == "websocket":
                     await send({"type": "websocket.close", "code": 1008})
                 else:

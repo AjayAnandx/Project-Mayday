@@ -95,3 +95,27 @@ def test_advance_ends_series():
 
 def test_describe():
     assert rec.describe({"freq": "weekly", "byweekday": [0, 4]}) == "every week on Mon, Fri"
+
+
+def test_yearly_leap_day_returns_on_leap_years():
+    from datetime import datetime
+    from backend.core import recurrence as rec
+    r = rec.pin_day(rec.normalize_rule({"freq": "yearly"}), datetime(2028, 2, 29))
+    d, seen = datetime(2028, 2, 29), []
+    for _ in range(4):
+        d = rec.advance(d, r)
+        seen.append(d.date().isoformat())
+    assert seen == ["2029-02-28", "2030-02-28", "2031-02-28", "2032-02-29"]
+
+
+def test_legacy_unpinned_monthly_keeps_day_31_and_caps_history(tmp_path):
+    from backend.core.planner_store import PlannerStore, KEEP_COMPLETIONS
+    s = PlannerStore(base_dir=tmp_path, migrate=False)
+    s._items["i1"] = {"id": "i1", "title": "rent", "kind": "task", "status": "open", "due_at": "2027-01-31",
+                      "recurrence": {"freq": "monthly", "interval": 1}, "completions": [{"at": "x"}] * KEEP_COMPLETIONS,
+                      "tags": [], "checklist": []}
+    s.complete_item("i1")
+    s.complete_item("i1")
+    it = s.get_item("i1")
+    assert it["due_at"] == "2027-03-31"          # Jan 31 -> Feb 28 -> Mar 31, not Mar 28
+    assert len(it["completions"]) == KEEP_COMPLETIONS and it["done_count"] == KEEP_COMPLETIONS + 2

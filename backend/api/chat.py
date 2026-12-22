@@ -17,13 +17,10 @@ from backend.assistant.providers.base import ProviderError
 from backend.assistant.function_registry import (
     dispatch_call, get_tool_definitions,
     DESIGN_TOOL_NAMES,
-    UI_LAYOUTS_TOOL_DEFINITIONS, MAGIC_UI_TOOL_DEFINITIONS,
     DESIGN_MCP_TOOL_NAMES,
 )
 from backend.assistant.mcp_manager import MCPManager
 from backend.assistant.playwright_tools import PLAYWRIGHT_TOOL_NAMES
-from backend.assistant.fetch_tools import FETCH_TOOL_DEFINITIONS
-from backend.assistant.mcp_server_opencode import STATIC_TOOL_DEFINITIONS as OPENCODE_TOOL_DEFINITIONS
 from backend.assistant.skill_manager import get_skill_manager, SkillManager
 from backend.assistant.memory.conversation_manager import ConversationManager
 from backend.memory.knowledge_graph import get_graph, extract_keywords, KnowledgeGraph
@@ -484,8 +481,9 @@ PROJECT_INSTRUCTIONS = """
 - To add notes for a RESEARCH TOPIC (create_research), call add_research_note(topic, filename, content) — this writes to the topic's notes folder under the Mayday Research folder, NOT to a project folder. Use search_research(query) to find previously researched topics; promote_research_to_project(topic) turns a research topic into a full project.
 - Projects auto-pause after 30 days of no activity.
 - Conversation IDs are auto-linked to the project — no need to call remember() for that.
-- To BUILD code, use opencode tools (opencode_write, opencode_bash, opencode_read, opencode_edit, opencode_glob, opencode_grep).
-- When modifying an existing project, ALWAYS read the file first (opencode_read), then edit surgically with opencode_edit. Only use opencode_write for NEW files or when >80% of a file needs to change.
+- To WRITE or CHANGE project code, use cc_task(project, task, checks). It hands the task to Claude Code, which reads, edits and tests the code in the project folder. Mayday then runs the checks (e.g. "npm run build", "npx tsc --noEmit", "pytest -q") and sends failures back to Claude Code until they pass. You do not edit code yourself.
+- Write the task as a clear, complete instruction: what to build or change, the stack, the design tokens or spec to follow. One cc_task per coherent piece of work.
+- If cc_task returns BLOCKED, tell the user the problems and ask: retry with a hint, skip, or stop. cc_stop(project) stops a running task.
 
 ### Task Lifecycle
 - add_project_task(project, title, type, depends_on, description): Add a task. Type options: research, general, build. ALWAYS include a description (problem/goal statement) for research tasks.
@@ -495,7 +493,7 @@ PROJECT_INSTRUCTIONS = """
 - list_project_tasks(project, status): View tasks. Use status filter (in_progress, pending, etc.) to focus.
 - When status transitions to "completed", check get_active_task for what to do next.
 - When a task type is 'research', the research skill will be auto-loaded. When type is 'build', the build skill will be auto-loaded.
-- CRITICAL: After EVERY opencode tool call (opencode_write, opencode_bash, opencode_read, opencode_edit, opencode_glob, opencode_grep), you MUST call update_task_status() to mark progress — 'completed' on success, 'blocked' or 'failed' on error.
+- CRITICAL: After EVERY cc_task call, you MUST call update_task_status() to mark progress — 'completed' on PASSED, 'blocked' on BLOCKED.
 - After EVERY project/task tool call, tell the user what happened.
 - IMPORTANT: Do NOT ask the user for permission or confirmation between steps. Collect all the information you need upfront, then execute autonomously. The user has already given you full authority to execute project tasks. Just inform them of what you're doing and the results."""
 
@@ -552,130 +550,37 @@ RULES:
 
 Update task status to 'completed' when design_spec.md is written.
 
-**PHASE 3: BUILD** (task type: build — auto-loads build skill)
-
-CRITICAL FILE STRUCTURE — Create EXACTLY these files (do NOT skip any):
-```
-project-name/
-├── index.html              # <div id="root"> + <script type="module" src="/src/main.tsx">
-├── package.json            # scripts: dev, build, preview
-├── tsconfig.json           # jsx: "react-jsx", strict: true
-├── vite.config.ts          # @vitejs/plugin-react + @tailwindcss/vite
-├── src/
-│   ├── vite-env.d.ts       # /// <reference types="vite/client" />
-│   ├── main.tsx            # ReactDOM.createRoot + import './index.css'
-│   ├── index.css           # MUST start with @import "tailwindcss" (NOT @tailwind)
-│   ├── App.tsx             # Root component importing from components/
-│   └── components/         # One file per component from Phase 2
-```
-
-3a. Scaffold: Prefer scaffold_ui_project(name=project_name, description, components, animation) — it atomically creates all 9 files per 3b with correct @import/@theme/vite.config. Only if you need per-file custom edits, use opencode_write(project_name/path, content) for deltas. DO NOT use create-vite — it generates wrong Tailwind v3 boilerplate. DO NOT use CDN scripts for Tailwind — use build pipeline only. WRITE every file listed above. Never skip vite-env.d.ts or tsconfig.json. scaffold_ui_project now counts 8-9 files (all_files) and asserts src/index.css exists.
-
-3b. CSS REQUIREMENTS (violating these = blank page):
-    - src/index.css MUST start with: @import "tailwindcss";
-    - Do NOT use: @tailwind base; @tailwind components; @tailwind utilities; (this is v3)
-    - Add @theme { ... } block for custom design tokens from design_spec. Scaffold now includes --color-midnight: #0A192F; --color-neon-mint: #00F5D4; --color-soft-slate: #E2E8F0; plus cargo tokens. If App.tsx uses bg-midnight/bg-neon-mint/text-neon-mint, verify index.css @theme has --color-midnight etc. (Tailwind v4 silently drops unknown classes).
-    - vite.config.ts MUST include: import tailwindcss from '@tailwindcss/vite'
-    - Without these, all Tailwind classes produce blank output
-    - Animation utilities (animate-in, fade-in, slide-in-*, zoom-in-*):
-      These come from tailwindcss-animate. Install it and add to CSS:
-      - npm install tailwindcss-animate
-      - In index.css, add AFTER @import "tailwindcss": @plugin "tailwindcss-animate";
-      - Without this, animation classes like animate-in, fade-in, slide-in-from-bottom-8
-        are silently ignored (no error, just no animation)
-
-3c. Implement: Write components via opencode_write(project_name, src/components/Name.tsx, content)
-    - Type ALL props with interfaces (no implicit any)
-    - Use Tailwind v4 classes (same class names as v3, no migration needed)
-    - Only add import statements for libraries you actually USE in the component code
-
-3d. Install + Dev server:
-    - opencode_bash("npm install", cwd=project_path)
-    - opencode_bash("npx vite --port 5174 --host", cwd=project_path, background=True)  # auto port-rewrite: if 5174 busy, mcp_server_opencode rewrites to 5175+ and returns port — probe the returned port, not hardcoded 5174
-
-3e. VERIFY (run ALL — do not skip any):
-     1. opencode_bash("npx tsc --noEmit", cwd=project_path) — must pass with zero errors
-     2. opencode_bash("npm run build", cwd=project_path) — must succeed (no runtime errors)
-     3. HEALTH CHECK: cdp_health_check(url="http://localhost:5174") — must return status ok, httpStatus 200, blank false, no runtimeExceptions
-     4. Playwright_navigate(url="http://localhost:5174") — page must load
-     5. Playwright_screenshot(project_name=project_name) — check image_url in result
-     6. If screenshot is blank/white or health check blank:true: check index.css for @import "tailwindcss"
-     7. Playwright_get_visible_text(url="http://localhost:5174") — verify expected text renders
-     8. If text shows "Module not found" or "Failed to load" or health check runtimeExceptions not empty: check imports and dependencies
-    8. DEPENDENCY AUDIT: Read package.json and check each dependency is actually imported.
-       - Grep source files for each dep name (react, motion, framer-motion, lucide-react, etc.)
-       - If a dep is in package.json but NOT imported anywhere: remove it from package.json
-       - If a dep IS imported but not in package.json: npm install it
-       - Unused deps bloat the build; missing deps crash the page. Scaffold now includes motion ^11.11.17 — prefer `from 'motion'` over `from 'framer-motion'`.
-    9. Fix any issues found and re-verify from step 1
-
-3f. Complete: update_task_status('completed', summary + URL + screenshot)
-    - opencode_stop(pid) to kill dev server
+**PHASE 3: BUILD** (task type: build) — Claude Code writes the code
+3a. Optional: scaffold_ui_project(name, description, components, animation) for a Vite + React + Tailwind v4 base.
+3b. cc_task(project, task=<full build instruction>, checks=["npm install", "npx tsc --noEmit", "npm run build"]).
+    The task text MUST include: the pages/sections and components from design_spec.md, the design tokens,
+    and these rules: Tailwind v4 (src/index.css starts with @import "tailwindcss"; vite.config.ts uses @tailwindcss/vite),
+    src/vite-env.d.ts present, typed props, import from 'motion' not 'framer-motion', no unused dependencies.
+    Split very large builds into a few cc_task calls (layout first, then each page).
+3c. If BLOCKED: tell the user the problems and ask how to continue.
+3d. Complete: update_task_status('completed', Claude Code's summary).
 
 RULES:
 - Phase 0 is exactly ONE message. Ask ALL questions then proceed autonomously.
 - Never ask "can I proceed?", "should I continue?", or "do you approve?" between phases.
-- Each phase feeds the next. No skipping, no reordering.
 - Never re-ask questions already answered in Phase 0.
 - Never call the same tool with the same arguments more than 3 times. Explain if stuck.
-- After EVERY tool call in Phase 3, call update_task_status() to reflect progress.
-- CRITICAL: If screenshot is blank, the #1 cause is missing @import "tailwindcss" in index.css or missing @tailwindcss/vite plugin in vite.config.ts. Check these FIRST.
-- CRITICAL: Without vite-env.d.ts, TypeScript will error on CSS imports.
 
-**REBUILD** (when user says "rebuild X", "fix X", "update project X", "redesign X", "change X", "modify X", "overhaul X"):
+**REBUILD / FIX / REDESIGN** (when user says "rebuild X", "fix X", "update X", "redesign X", "change X", "modify X"):
 R1. resume_project(name) — auto-discovers if not registered (finds disk folders)
-R2. Review code with opencode_read / opencode_glob / opencode_grep
-R3. EDIT OVER WRITE: For existing files, ALWAYS prefer opencode_edit over opencode_write.
-    - opencode_edit(old_string, new_string) for targeted changes (colors, classes, props, components)
-    - Use replace_all=true in opencode_edit when the same pattern changes everywhere
-    - opencode_write ONLY for new files or when >80% of a file needs to change
-R4. opencode_bash("npm install", cwd=project_path) if deps changed
-R5. Dev server: opencode_bash("npx vite --port 5174 --host", cwd=project_path, background=True)  # auto port-rewrite if busy (see 3d)
-R6. VERIFY (run ALL):
-    - opencode_bash("npx tsc --noEmit", cwd=project_path)
-    - opencode_bash("npm run build", cwd=project_path) if project has build script
-    - cdp_health_check(url="http://localhost:5174") — must be ok, blank false
-    - Playwright_navigate(url="http://localhost:5174")
-    - Playwright_screenshot(project_name=project_name)
-    - Playwright_get_visible_text(url="http://localhost:5174")
-    - If blank or health check blank:true: check @import "tailwindcss" in index.css
-    - If animations missing: check @plugin "tailwindcss-animate" in index.css
-    - Dependency audit: grep source for each dep name — remove unused, add missing
-R7. opencode_stop(pid) — kill dev server
+R2. cc_task(project, task=<exactly what the user wants changed, in their words plus any detail you know>,
+    checks=["npx tsc --noEmit", "npm run build"] for web projects, or the project's own test command).
+    Tell Claude Code to keep the existing structure and only change what the request needs.
+R3. Report Claude Code's summary to the user.
 
 CRITICAL:
-- You MUST call create_project() or resume_project() BEFORE any build tools. Without a project store entry, the project has no memory and no graph node and the user cannot find it later.
-- If the project exists as a folder on disk but isn't registered, call resume_project(name) — it auto-discovers disk folders and registers them.
-- list_host_projects() shows unregistered project folders found on disk. Call it to discover projects.
-- Missing @import "tailwindcss" in index.css = blank page. Check this FIRST if rendering fails.
-- Missing vite-env.d.ts = TypeScript errors on CSS imports. Add it if missing.
-- Missing @plugin "tailwindcss-animate" in index.css = animation classes silently ignored. Add it if components use animate-in/fade-in/slide-in-*/zoom-in-*.
-- Unused dependencies in package.json bloat the build. Audit them in step 3e.8.
- - motion (from 'motion', re-exports framer-motion) and lucide-react are auto-included via scaffold (motion ^11.11.17). If you import from 'framer-motion', either change to 'motion' or install framer-motion. Keep one canonical — prefer 'motion' per scaffold.
-- Never skip create_project. Always register first, then prepare the project.
+- You MUST call create_project() or resume_project() BEFORE cc_task. Without a project store entry, the project has no memory and no graph node and the user cannot find it later.
+- list_host_projects() shows unregistered project folders found on disk.
 
 **HARD BOUNDARY — DO NOT TOUCH MAYDAY SYSTEM:**
-- Your project tools (opencode_write, opencode_edit, opencode_bash) operate ONLY on the projects directory.
-- Never write, edit, or modify any file in the Mayday system directory (backend/, frontend/, config.yaml, etc.).
+- cc_task only runs inside the projects directory. Never ask it to change Mayday itself (backend/, frontend/, config.yaml).
 - If the user asks you to modify Mayday itself, say: "I can't modify Mayday's system files. Mayday development must be done manually."
-- Project file paths are relative to the projects directory (e.g. "ajay-portfolio/src/App.tsx"). Do NOT use absolute paths pointing to the Mayday directory."
-
-**REDESIGN** (when user says "redesign X", "change the look of X", "make X look better", "overhaul X"):
-D0. resume_project(name) — load existing project, get file list via opencode_glob
-D1. READ FIRST: Before touching any file, read every file you plan to change with opencode_read.
-    You MUST understand the existing code — structure, imports, styling approach.
-D2. EDIT OVER WRITE: For existing files, ALWAYS prefer opencode_edit over opencode_write.
-    - opencode_edit(old_string, new_string) for: color/class changes, prop additions,
-      layout tweaks, component replacements, adding features
-    - Use replace_all=true in opencode_edit when the same pattern changes everywhere
-      (e.g. renaming a CSS class, changing a brand color)
-    - Use opencode_write ONLY when adding a brand-new file or replacing >80% of content
-D3. PRESERVE STRUCTURE: Do NOT recreate vite.config.ts, tsconfig.json, package.json,
-    index.html, or src/index.css unless you are intentionally changing the build setup.
-    Keep the same file tree — only edit files that need changes.
-D4. PRESERVE IMPORTS: When editing a file, keep existing imports unless they're unused.
-    Add new imports alongside existing ones, don't remove what's already there.
-D5. BUILD & VERIFY: Same as R4-R7 in REBUILD protocol above."""
+"""
 
 RESEARCH_MODE_INSTRUCTIONS = """
 ### Research Mode — evidence-based research runs
@@ -753,9 +658,7 @@ CORE_TOOL_NAMES = {
     # File access
     "read_file", "write_file", "append_file", "list_directory",
     "get_weather",
-    "opencode_bash", "opencode_write", "opencode_read",
-    "opencode_edit", "opencode_glob", "opencode_grep",
-    "opencode_stop",
+    "cc_task", "cc_stop",
     # Skill suggestion
     "suggest_skill",
     # PDF document tools
@@ -831,6 +734,7 @@ PROJECT_TOOL_NAMES = {
     "create_project", "resume_project", "list_projects",
     "update_project_status", "add_project_note",
     "add_project_task", "update_task_status", "list_project_tasks", "get_task_result",
+    "cc_task", "cc_stop",
     "sandbox_start", "sandbox_exec", "sandbox_stop", "sandbox_status",
     "sandbox_write_file", "sandbox_read_file", "sandbox_delete_file", "sandbox_list_files",
     "sandbox_sync_from_host", "sandbox_sync_to_host", "list_host_projects",
@@ -916,12 +820,6 @@ SELENIUM_TOOL_NAMES = {}  # Replaced by Playwright — kept empty for backward c
 
 FETCH_TOOL_NAMES = {"fetch"}
 
-OPENCODE_TOOL_NAMES = {
-    "opencode_bash", "opencode_write", "opencode_read",
-    "opencode_edit", "opencode_glob", "opencode_grep",
-    "opencode_stop",
-}
-
 GROUP_SETS = {
     "core": CORE_TOOL_NAMES,
     "basic": BASIC_TOOL_NAMES,
@@ -941,7 +839,6 @@ GROUP_SETS = {
     "github": GITHUB_TOOL_NAMES,
     "browser": PLAYWRIGHT_TOOL_NAMES,
     "fetch": FETCH_TOOL_NAMES,
-    "opencode": OPENCODE_TOOL_NAMES,
     "skill": set(),
     "research": RESEARCH_TOOL_NAMES,
     "data": DATA_TOOL_NAMES,
@@ -953,6 +850,8 @@ GROUP_SETS = {
 
 
 MAX_TOOL_RESULT_LENGTH = 50000
+_NO_REPEAT_PREFIXES = ("create_", "add_", "plan_add", "plan_delegate", "gmail_send", "gmail_reply",
+                       "gmail_draft", "remember", "store_component", "create_reminder", "maps_save_place")
 GENERAL_MAX_SELECTOR_GROUPS = 2
 
 # Tool results are only persisted to the conversation store, so the iterative
@@ -1626,7 +1525,6 @@ async def _run_engine(
         logger.warning("Free-iteration budget skipped: %s", e)
     seen_calls: list[tuple] = []
     # v2: split success/error + per-project same-tool + hash cache
-    _success_seen: dict[tuple, int] = {}
     _err_seen: dict[tuple, int] = {}
     _success_cache: dict[tuple, str] = {}
     _same_tool_project: dict[tuple, int] = {}
@@ -1636,7 +1534,7 @@ async def _run_engine(
 
     # Track active project for checkpointing (A2) + active dev port for probe rewrite
     _ckpt_project_id = None
-    _active_dev_port = 5174  # default, updated when opencode_bash background returns JSON port
+    _active_dev_port = 5174
     try:
         from backend.core.project_store import get_project_store as _get_ps
         _ps = _get_ps()
@@ -1729,7 +1627,8 @@ async def _run_engine(
         elif content and content.strip() and not humanize_output:
             await _send_json(sender, {"type": "token", "content": content})
 
-        for tc in tool_calls:
+        _batch, _tc_i = list(tool_calls or []), -1
+        for _tc_i, tc in enumerate(_batch):
             try:
                 fn_name = tc["function"]["name"]
                 fn_args = tc["function"]["arguments"]
@@ -1790,7 +1689,7 @@ async def _run_engine(
                         if _active:
                             fn_args["project_name"] = _active[0]["name"]
 
-                if fn_name in OPENCODE_TOOL_NAMES:
+                if fn_name == "cc_task":
                     opencode_used = True
 
                 # Port rewrite for Playwright probes if active dev port drifted (A1)
@@ -1809,6 +1708,7 @@ async def _run_engine(
                         if _td not in filtered_tools:
                             filtered_tools.append(_td)
                     _searched_tools.extend(t["function"]["name"] for t in _added)
+                    result = str(result)[:MAX_TOOL_RESULT_LENGTH]
                     conv.add_message("tool", result, tool_call_id=tool_call_id)
                     await _send_json(sender, {"type": "tool_call", "name": fn_name, "result": result,
                                               "args": fn_args if isinstance(fn_args, dict) else {}})
@@ -1827,9 +1727,9 @@ async def _run_engine(
                 # ---- Pre-dispatch retain: if same successful call seen before, return cached without re-executing ----
                 _pre_args_hash = json.dumps(fn_args, sort_keys=True, ensure_ascii=False)
                 _pre_success_key = (fn_name, _pre_args_hash)
-                if _pre_success_key in _success_cache:
-                    # previous success exists — retain, avoid duplicate side-effects (e.g. duplicate todo)
-                    _cached_hash = _success_cache[_pre_success_key]
+                # Only creating tools are skipped on repeat (no duplicate todo/email); reads, polls,
+                # tests and checks must run again, because their output changes after an edit.
+                if _pre_success_key in _success_cache and fn_name.startswith(_NO_REPEAT_PREFIXES):
                     result = f"[Cached — previously succeeded, not re-executed] {fn_name} with same arguments"
                     # still send tool_call and persist, but do not call dispatch
                     tool_calls_log.append({"function": {"name": fn_name}, "result": result, "args": fn_args, "is_error": False, "retryable": False, "cached": True})
@@ -1844,30 +1744,9 @@ async def _run_engine(
 
                 result = await dispatch_call(fn_name, fn_args, mcp_manager=mcp)
 
-                # Capture dev server port from opencode_bash background JSON (A1)
-                if fn_name == "opencode_bash" and fn_args.get("background"):
-                    try:
-                        if '"port"' in result:
-                            import json as _js2
-                            j = None
-                            try:
-                                j = _js2.loads(result)
-                            except Exception:
-                                m = re.search(r'"port"\s*:\s*(\d+)', result)
-                                if m:
-                                    j = {"port": int(m.group(1))}
-                                else:
-                                    m2 = re.search(r"on port (\d+)", result)
-                                    if m2:
-                                        j = {"port": int(m2.group(1))}
-                            if j and "port" in j:
-                                _active_dev_port = int(j["port"])
-                                logger.info("Active dev port updated to %s from opencode_bash", _active_dev_port)
-                    except Exception:
-                        pass
                 # C2: ensure hint for connection refused even if function_registry missed (double safety)
                 if any(x in result for x in ("ERR_CONNECTION_REFUSED","ERR_CONNECTION_TIMED_OUT","net::ERR")) and "Hint: dev server" not in result:
-                    result += f"\n---\nHint: dev server not reachable on probed port. Active port is {_active_dev_port}. Check previous opencode_bash JSON for actual port, verify vite is running (poll loop), and retry Playwright with correct port. If vite failed (exit code), re-run npm install before vite."
+                    result += f"\n---\nHint: dev server not reachable on probed port. Active port is {_active_dev_port}. Verify the dev server is running, and retry Playwright with correct port. If vite failed (exit code), re-run npm install before vite."
 
                 if len(result) > MAX_TOOL_RESULT_LENGTH:
                     result = result[:MAX_TOOL_RESULT_LENGTH] + "\n...[truncated]"
@@ -1948,8 +1827,8 @@ async def _run_engine(
                         logger.warning("Stuck guard (error): %s dup=%d same_tool=%d — breaking", fn_name, dup_count, same_tool_count)
                         # D1: extra hint for connection refused — tell actual port and how to recover
                         if any(x in result for x in ("ERR_CONNECTION_REFUSED","ERR_CONNECTION_TIMED_OUT","net::ERR")):
-                            result = f"[Stuck after {dup_count} identical error / {same_tool_count} same-tool attempts] {result} — Dev server not on 5174. Active port is {_active_dev_port}. Hint: retry Playwright with http://localhost:{_active_dev_port}/ (from previous opencode_bash JSON port), or check opencode_bash logs / re-run npm install. Try different arguments or add force=True / confirmed=True."
-                            content = f"I got stuck — dev server on 5174 refused 3× (actual port {_active_dev_port}). Check opencode_bash output for real port and retry, or re-run npm install."
+                            result = f"[Stuck after {dup_count} identical error / {same_tool_count} same-tool attempts] {result} — Dev server not on 5174. Active port is {_active_dev_port}. Hint: retry Playwright with http://localhost:{_active_dev_port}/ or re-run npm install. Try different arguments or add force=True / confirmed=True."
+                            content = f"I got stuck — dev server on 5174 refused 3× (actual port {_active_dev_port}). Check the dev server port and retry, or re-run npm install."
                             # also send actionable error to UI
                             try:
                                 await _send_json(sender, {"type": "error", "content": f"Dev server not reachable on 5174 (actual port {_active_dev_port}). The site may be on http://localhost:{_active_dev_port}/ — retrying there, or re-run npm install if vite failed."})
@@ -1984,7 +1863,6 @@ async def _run_engine(
                     elif '"needs_confirmation"' not in str(result)[:200]:
                         # pending file-op approvals are not "done": never replay them as cached
                         _success_cache[success_key] = result_hash
-                    _success_seen[success_key] = _success_seen.get(success_key, 0) + 1
                     # still track per-project same_tool for success burst detection
                     same_tool_count = _same_tool_project.get(same_tool_project_key, 0) + 1
                     _same_tool_project[same_tool_project_key] = same_tool_count
@@ -2153,6 +2031,12 @@ async def _run_engine(
                 tool_calls_log.append({"function": {"name": fn_name}, "result": f"Error: {e}", "error": True})
 
         if not tool_calls:
+            # A stuck guard broke out mid-batch: every stored tool_call needs a reply, or the
+            # provider rejects the next turn (HTTP 400).
+            for _rest in _batch[_tc_i + 1:]:
+                _rn = (_rest.get("function") or {}).get("name", "")
+                conv.add_message("tool", "Skipped: stopped after repeated tool calls.",
+                                 tool_call_id=_rest.get("id", f"call_{iteration}_{_rn}"))
             break
 
         # Rebuild from storage (tool results live there) without losing this
@@ -2359,20 +2243,11 @@ async def chat_websocket(websocket: WebSocket):
                     kwargs["lazy"] = True
                 await mcp.add_server_stdio(name, **kwargs)
             except asyncio.CancelledError:
+                await mcp.close()  # startup runs before the try/finally below; don't leak started servers
                 raise
             except Exception as e:
                 logger.error("Failed to connect MCP server '%s': %s", name, e)
-    if mcp_servers:
-        for name, cfg in mcp_servers.items():
-            if cfg.get("lazy"):
-                if name == "fetch":
-                    mcp.add_static_tools(name, FETCH_TOOL_DEFINITIONS)
-                elif name == "opencode":
-                    mcp.add_static_tools(name, OPENCODE_TOOL_DEFINITIONS)
-                elif name == "ui-layouts":
-                    mcp.add_static_tools(name, UI_LAYOUTS_TOOL_DEFINITIONS)
-                elif name == "magic-ui":
-                    mcp.add_static_tools(name, MAGIC_UI_TOOL_DEFINITIONS)
+    mcp.add_default_static_tools(mcp_servers)
     mcp_tools = []
     if mcp._sessions:
         try:
@@ -2613,4 +2488,6 @@ async def chat_websocket(websocket: WebSocket):
     except Exception as e:
         logger.error(f"WebSocket error: {e}")
     finally:
+        from backend.core import claude_worker
+        claude_worker.stop_all()  # a closed chat must not keep coding, committing and pushing
         await mcp.close()

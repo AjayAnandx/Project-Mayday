@@ -37,7 +37,7 @@ def normalize_rule(rule: dict | None) -> dict | None:
         days = sorted({int(d) % 7 for d in byweekday})
         if days:
             out["byweekday"] = days
-    if freq == "monthly" and rule.get("bymonthday"):
+    if freq in ("monthly", "yearly") and rule.get("bymonthday"):
         out["bymonthday"] = max(1, min(31, int(rule["bymonthday"])))
     until = rule.get("until") or rule.get("end_date")
     if until:
@@ -73,7 +73,7 @@ def next_occurrence(current: datetime, rule: dict) -> datetime:
         return monday + timedelta(weeks=n, days=days[0])
     if freq == "monthly":
         return _add_months(current, n, rule.get("bymonthday"))
-    return _add_months(current, 12 * n)
+    return _add_months(current, 12 * n, rule.get("bymonthday"))
 
 
 def _within_limits(occ: datetime, index: int, rule: dict) -> bool:
@@ -87,9 +87,9 @@ def _within_limits(occ: datetime, index: int, rule: dict) -> bool:
 
 
 def pin_day(rule: dict | None, anchor: datetime | None) -> dict | None:
-    """Monthly rule with no bymonthday: fix it to the anchor's day, so Jan 31 -> Feb 28 -> Mar 31
-    instead of drifting to the 28th for good."""
-    if rule and anchor and rule.get("freq") == "monthly" and not rule.get("bymonthday"):
+    """Monthly/yearly rule with no bymonthday: fix it to the anchor's day, so Jan 31 -> Feb 28 -> Mar 31
+    and Feb 29 2028 -> Feb 28 2029 -> Feb 29 2032, instead of drifting to the 28th for good."""
+    if rule and anchor and rule.get("freq") in ("monthly", "yearly") and not rule.get("bymonthday"):
         return {**rule, "bymonthday": anchor.day}
     return rule
 

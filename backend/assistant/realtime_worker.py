@@ -60,12 +60,6 @@ async def build_worker_context() -> WorkerContext:
     from backend.assistant.memory.conversation_manager import ConversationManager
     from backend.assistant.llm_client import LLMClient
     from backend.assistant.playwright_tools import PLAYWRIGHT_TOOL_DEFINITIONS  # noqa: F401 (parity import)
-    from backend.assistant.fetch_tools import FETCH_TOOL_DEFINITIONS
-    from backend.assistant.mcp_server_opencode import STATIC_TOOL_DEFINITIONS as OPENCODE_TOOL_DEFINITIONS
-    from backend.assistant.function_registry import (
-        DESIGN_MCP_TOOL_NAMES,  # noqa: F401 (parity import)
-        UI_LAYOUTS_TOOL_DEFINITIONS, MAGIC_UI_TOOL_DEFINITIONS,
-    )
     from backend.core.tool_router import ToolRouter
     from backend.core.tool_selector import ToolSelector
     from backend.core.query_classifier import QueryClassifier
@@ -86,17 +80,7 @@ async def build_worker_context() -> WorkerContext:
             raise
         except Exception as e:
             logger.warning("Realtime worker: MCP server '%s' skipped: %s", name, e)
-    for name in (config.get("mcp", {}) or {}).get("servers", {}):
-        mcp_cfg = (config.get("mcp", {}) or {}).get("servers", {}).get(name, {})
-        if mcp_cfg.get("lazy"):
-            if name == "fetch":
-                mcp.add_static_tools(name, FETCH_TOOL_DEFINITIONS)
-            elif name == "opencode":
-                mcp.add_static_tools(name, OPENCODE_TOOL_DEFINITIONS)
-            elif name == "ui-layouts":
-                mcp.add_static_tools(name, UI_LAYOUTS_TOOL_DEFINITIONS)
-            elif name == "magic-ui":
-                mcp.add_static_tools(name, MAGIC_UI_TOOL_DEFINITIONS)
+    mcp.add_default_static_tools((config.get("mcp", {}) or {}).get("servers", {}))
     mcp_tools = []
     try:
         mcp_tools = await mcp.discover_tools()

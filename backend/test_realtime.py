@@ -30,7 +30,6 @@ def _cfg(key="sk-test"):
         "personality": {"default_tone": "warm", "traits": ["kind"]},
         "skills": {"enabled": False},
         "mcp": {"servers": {
-            "opencode": {"command": "python", "args": ["-m", "x"], "lazy": True},
             "fetch": {"command": "uvx", "args": ["y"], "lazy": True},
         }},
     }
@@ -49,7 +48,7 @@ def test_interactive_slice_is_small_and_fast(cfg):
     names = {(t.get("function") or {}).get("name") for t in sliced}
     assert names <= set(rt.INTERACTIVE_TOOL_NAMES)
     # Heavy families must never leak into the realtime session.
-    assert "opencode_bash" not in names
+    assert "cc_task" not in names
     assert "scaffold_ui_project" not in names
     assert "create_todo" not in names
 
@@ -57,7 +56,7 @@ def test_interactive_slice_is_small_and_fast(cfg):
 def test_escalation_routing(cfg):
     assert rt.needs_worker_escalation("get_weather") is False
     assert rt.needs_worker_escalation("list_todos") is False
-    assert rt.needs_worker_escalation("opencode_bash") is True
+    assert rt.needs_worker_escalation("cc_task") is True
     assert rt.needs_worker_escalation("create_todo") is True
     assert rt.needs_worker_escalation("unknown_tool_xyz") is True
     assert rt.needs_worker_escalation("") is True
@@ -293,7 +292,7 @@ def test_worker_prompt_shape(cfg):
     assert "create_todo" in p and "milk" in p and "Voice realtime handoff" in p
     # Terse machine contract keeps worker tokens low; interactive humanizes.
     assert "FACTS:" in p and "HINT:" in p and "TERSE MACHINE FORMAT" in p
-    p2 = build_worker_prompt("opencode_bash", {}, "")
+    p2 = build_worker_prompt("cc_task", {}, "")
     assert "no transcript captured" in p2
 
 
@@ -326,9 +325,9 @@ def test_build_worker_context_no_network(cfg, monkeypatch):
     assert ctx.query_classifier is not None
     # No eager MCP subprocesses spawned at build time (all forced lazy).
     assert not getattr(ctx.mcp, "_sessions", {})
-    # Static tool defs ARE present (opencode/fetch/ui registries) without connects.
+    # Static tool defs ARE present (fetch registry) without connects.
     names = {(t.get("function") or {}).get("name") for t in ctx.tools}
-    assert "opencode_bash" in names
+    assert "fetch" in names and "cc_task" in names
 
 
 def test_echo_filter_drops_own_tts(cfg):

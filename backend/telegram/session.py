@@ -56,8 +56,6 @@ class TelegramSession:
         # Tools — merge MCP static + lazy discovered later per need? Use same logic as chat_websocket
         # MCPManager — we create one per session lazily; reuse if global exists
         from backend.assistant.mcp_manager import MCPManager
-        from backend.assistant.fetch_tools import FETCH_TOOL_DEFINITIONS
-        from backend.assistant.mcp_server_opencode import STATIC_TOOL_DEFINITIONS as OPENCODE_TOOL_DEFINITIONS
 
         # Use shared MCPManager if already created in main, else create per-session
         # For now create per-session but with same logic as chat.py
@@ -93,8 +91,6 @@ class TelegramSession:
         if self._tools and len(self._tools) > 0:
             return self._tools
         from backend.assistant.function_registry import get_tool_definitions
-        from backend.assistant.fetch_tools import FETCH_TOOL_DEFINITIONS
-        from backend.assistant.mcp_server_opencode import STATIC_TOOL_DEFINITIONS as OPENCODE_TOOL_DEFINITIONS
         from backend.assistant.playwright_tools import PLAYWRIGHT_TOOL_DEFINITIONS  # not needed separate
         from backend.core.config import load_config
         from backend.api.chat import GROUP_SETS  # reuse same groups
@@ -112,25 +108,7 @@ class TelegramSession:
                     await self._mcp.add_server_stdio(name, **kwargs)
                 except Exception as e:
                     logger.warning("TelegramSession MCP add_server %s failed: %s", name, e)
-            # static tools for lazy servers (same as chat.py line 1232+)
-            for name, s_cfg in mcp_servers.items():
-                if s_cfg.get("lazy"):
-                    if name == "fetch":
-                        self._mcp.add_static_tools(name, FETCH_TOOL_DEFINITIONS)
-                    elif name == "opencode":
-                        self._mcp.add_static_tools(name, OPENCODE_TOOL_DEFINITIONS)
-                    elif name == "ui-layouts":
-                        try:
-                            from backend.assistant.function_registry import UI_LAYOUTS_TOOL_DEFINITIONS
-                            self._mcp.add_static_tools(name, UI_LAYOUTS_TOOL_DEFINITIONS)
-                        except Exception:
-                            pass
-                    elif name == "magic-ui":
-                        try:
-                            from backend.assistant.function_registry import MAGIC_UI_TOOL_DEFINITIONS
-                            self._mcp.add_static_tools(name, MAGIC_UI_TOOL_DEFINITIONS)
-                        except Exception:
-                            pass
+            self._mcp.add_default_static_tools(mcp_servers)
             # discover
             mcp_tools = []
             if self._mcp._sessions:

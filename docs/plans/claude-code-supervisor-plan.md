@@ -1,6 +1,6 @@
 # Mayday as Claude Code Supervisor — Implementation Plan
 
-Date: 2026-12-21 · Status: proposed
+Date: 2026-12-21 · Status: Phase 1 + review layers 1-2 + `cc_task`/`cc_stop` built 2026-12-22; opencode removed
 
 ## Goal
 

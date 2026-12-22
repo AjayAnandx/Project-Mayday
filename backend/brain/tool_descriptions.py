@@ -92,7 +92,7 @@ OVERRIDES: dict[str, str] = {
 
     # ---- file manager (anywhere on the PC) --------------------------------------------------
     "fs_find": "Find files/folders ANYWHERE on the computer by name, type, date or size. Use for 'where is my X', "
-               "'find the invoice' and before moving/sending/deleting. Don't use for project code (opencode_glob) "
+               "'find the invoice' and before moving/sending/deleting. Don't use for project code (cc_task) "
                "or PDFs already uploaded to Mayday (search_pdfs).",
     "fs_info": "Size, modified date and item count of a file or folder. Use before deleting or sending something big.",
     "fs_tree": "Show a folder's structure (depth 1-4). Use to see what's inside a folder; list_directory only lists one level.",

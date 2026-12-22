@@ -344,6 +344,7 @@ research:
 server:
   host: 0.0.0.0
   port: 8771
+  tailnet: tail237e96.ts.net   # only browser pages from this tailnet (and localhost) may call the API
 
 personality:
   name: "Mayday"
@@ -411,10 +412,6 @@ mcp:
     fetch:
       command: uvx
       args: ["mcp-server-fetch"]
-      lazy: true
-    opencode:
-      command: .\\venv\\Scripts\\python.exe
-      args: ["-m", "backend.assistant.mcp_server_opencode"]
       lazy: true
     ui-layouts:
       command: npx
@@ -537,3 +534,15 @@ file_manager:
   zip_threshold_mb: 15        # bigger files are zipped before sending
   confirm_ttl_s: 600          # how long an approval card stays valid
   use_recycle_bin: true       # delete -> Recycle Bin (needs send2trash) else ~/.mayday_trash
+
+claude_code:            # Mayday supervises headless Claude Code runs (cc_task); replaces the old opencode MCP server
+  enabled: true
+  binary: ""            # empty = auto-detect `claude` on PATH or ~/.local/bin
+  model: ""             # empty = Claude Code default
+  run_timeout_min: 20
+  max_attempts: 3
+  max_cost_usd_task: 2  # passed as --max-budget-usd; API-key billing only
+  github:               # Mayday's own GitHub account; each project -> private repo, pushed after every passed task
+    owner: "maydayishereatwork-cloud"  # Mayday's GitHub username or org; empty = no pushing
+    is_org: false       # true if owner is an organization
+    # token: MAYDAY_GITHUB_TOKEN in .env (fine-grained, only Mayday's repos: Contents + Administration read/write)

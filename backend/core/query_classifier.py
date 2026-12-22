@@ -230,6 +230,6 @@ active_sections=["BASE", "PERSONALITY", "PROJECT", "BUILD", "RESEARCH", "DATA", 
             "basic", "todo", "calendar", "memory", "conversation",
             "system", "file", "project", "scaffold", "visual_test",
             "document", "screenshot", "notification", "design_mcp",
-            "opencode", "git", "github", "browser", "fetch",
+            "git", "github", "browser", "fetch",
             "research", "data", "music", "gmail", "maps",
         ]

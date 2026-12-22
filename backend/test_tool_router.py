@@ -254,8 +254,8 @@ def test_confusable_descriptions_discriminate():
     assert "add_research_note" in defs["add_project_note"]
     assert "add_finding" in defs["remember"]
     assert "remember" in defs["add_finding"]
-    assert "opencode_read" in defs["read_file"]
-    assert "opencode_bash" in defs["sandbox_exec"]
+    assert "cc_task" in defs["read_file"]
+    assert "cc_task" in defs["sandbox_exec"]
 
 
 def test_delegation_phrases_route_planner_tools():

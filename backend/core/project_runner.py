@@ -15,10 +15,14 @@ _cfg_dir = _cfg.get("data", {}).get("projects_dir", "")
 PROJECTS_DIR = Path(_cfg_dir).resolve() if _cfg_dir else (Path(__file__).resolve().parent.parent.parent / "projects")
 
 ALLOWED_COMMANDS = {
-    "pip", "npm", "npx", "python", "python3", "node",
+    "npm", "npx", "python", "python3", "node",
     "git", "bun", "cargo", "go", "make", "poetry", "uv",
-    "cp", "mkdir", "copy", "docker",
+    "cp", "mkdir", "copy",
 }
+# npx downloads and runs any package by name; only these well-known tools run unasked.
+NPX_TOOLS = {"vite", "tsc", "eslint", "prettier", "playwright", "vitest", "jest", "next", "astro"}
+# Flags that turn an allowed program into "run this code" or "change how I run".
+_CODE_FLAGS = re.compile(r"^(-c|-e|-p|-m|--eval|--print|--exec|--config|--require|-r|--import|--loader)$|^-[ce].|^--(eval|exec|config)=", re.I)
 
 BLOCKED_PATTERNS = [
     re.compile(r"rm\s+-rf\s+/", re.I),
@@ -45,7 +49,19 @@ def needs_approval(command: str) -> bool:
     prog = Path(parts[0].strip("\"'")).name.lower()
     for ext in (".exe", ".cmd", ".bat"):
         prog = prog.removesuffix(ext)
-    return prog not in ALLOWED_COMMANDS
+    args = [a.strip("\"'") for a in parts[1:]]
+    if prog in ("python", "python3") and args[:1] == ["-m"] and args[1:2] and args[1] in ("pytest", "unittest"):
+        args = args[2:]
+    if prog not in ALLOWED_COMMANDS or any(_CODE_FLAGS.search(a) for a in args):
+        return True
+    if prog == "npx":
+        tool = next((a for a in args if not a.startswith("-")), "")
+        return tool.split("@")[0].lower() not in NPX_TOOLS
+    if prog in ("npm", "bun", "uv", "poetry") and args[:1] and args[0].lower() in ("install", "i", "add") and len(args) > 1:
+        return True  # a named package runs its install scripts; plain `npm install` uses the lockfile
+    if prog == "git" and args[:1] and args[0].lower() in ("clone", "fetch", "pull", "push", "remote", "submodule", "config"):
+        return True
+    return False
 
 
 _background_processes: dict[str, list[int]] = {}

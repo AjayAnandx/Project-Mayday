@@ -37,6 +37,7 @@ from backend.functions.project_functions import (
     add_project_task, update_task_status, list_project_tasks,
     get_task_result,
 )
+from backend.functions.claude_code_functions import cc_task, cc_stop
 from backend.functions.document_functions import (
     upload_pdf, read_pdf, search_pdfs, list_pdfs, delete_pdf, rename_pdf,
     convert_md_to_pdf, locate_and_prepare_file,
@@ -900,7 +901,7 @@ LOCAL_TOOL_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "read_file",
-            "description": "Read a user file (Documents, Desktop, project root only). For code inside a tracked project use opencode_read; for running commands use sandbox_exec or opencode_bash",
+            "description": "Read a user file (Documents, Desktop, project root only). For code inside a tracked project use cc_task; for running commands use sandbox_exec",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1120,6 +1121,34 @@ LOCAL_TOOL_DEFINITIONS = [
                     "task_id": {"type": "string", "description": "Task ID or exact title"},
                 },
                 "required": ["name", "task_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "cc_task",
+            "description": "Hand a coding task to Claude Code in a Mayday project folder: it writes/edits/tests the code, then Mayday runs the checks and sends failures back until they pass (max 3 tries). Use for ALL project code: build, fix, change, redesign. Returns PASSED (committed) or BLOCKED with the problems.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "project": {"type": "string", "description": "Project name (from create_project/resume_project)"},
+                    "task": {"type": "string", "description": "Complete instruction for Claude Code: what to build or change, stack, design rules"},
+                    "checks": {"type": "array", "items": {"type": "string"}, "description": "Commands that must pass, e.g. [\"npm run build\", \"npx tsc --noEmit\"]"},
+                },
+                "required": ["project", "task"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "cc_stop",
+            "description": "Stop a running Claude Code task in a project",
+            "parameters": {
+                "type": "object",
+                "properties": {"project": {"type": "string", "description": "Project name"}},
+                "required": ["project"],
             },
         },
     },
@@ -1541,7 +1570,7 @@ LOCAL_TOOL_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "sandbox_exec",
-            "description": "Run a shell command inside the isolated sandbox environment for a project. For plain project shell commands use opencode_bash instead",
+            "description": "Run a shell command inside the isolated sandbox environment for a project. To write or change project code use cc_task instead",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -2747,6 +2776,8 @@ FUNCTION_MAP = {
     "update_task_status": update_task_status,
     "list_project_tasks": list_project_tasks,
     "get_task_result": get_task_result,
+    "cc_task": cc_task,
+    "cc_stop": cc_stop,
     "create_todo": create_todo,
     "update_todo": update_todo,
     "delete_todo": delete_todo,
@@ -2969,6 +3000,8 @@ _PARAM_ALIASES: dict[str, dict[str, str]] = {
     "update_task_status": {"project": "name", "project_name": "name", "task_title": "title"},
     "list_project_tasks": {"project": "name", "project_name": "name"},
     "get_task_result": {"project": "name", "project_name": "name"},
+    "cc_task": {"name": "project", "project_name": "project", "prompt": "task", "instruction": "task"},
+    "cc_stop": {"name": "project", "project_name": "project"},
     "add_research_note": {"project": "topic", "topic_name": "topic", "file_name": "filename", "title": "filename"},
     "fan_hypothesis": {"project": "topic", "topic_name": "topic", "hypothesis": "hypotheses", "parent": "parent_task_id", "parent_id": "parent_task_id"},
     "update_research_task_status": {"project": "topic", "topic_name": "topic", "id": "task_id", "title": "task_id", "name": "task_id"},
@@ -3070,18 +3103,20 @@ def _actionable_error(name: str, fn, error: Exception, notes: list[str]) -> str:
 
 async def _invoke(fn, args: dict, mcp_manager=None) -> str:
     if asyncio.iscoroutinefunction(fn):
-        try:
+        # Decide up front: retrying on TypeError would run a tool twice if it failed after a side effect.
+        if "mcp_manager" in inspect.signature(fn).parameters:
             return await fn(**args, mcp_manager=mcp_manager)
-        except TypeError:
-            try:
-                return await fn(**args)
-            except TypeError:
-                raise
+        return await fn(**args)
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(None, lambda: fn(**args))
 
 
 _TRANSIENT_SUBSTRS = ("timeout", "timed out", "connecterror", "connection", "503", "502", "504", "429", "rate_limit", "temporarily", "unavailable", "err_connection_refused", "err_connection_timed_out", "net::err")
+
+# Only tools that just read or fetch are re-run on a transient error; a tool that writes, sends
+# or runs code (cc_task, gmail_send, plan_add...) must never run twice from one call.
+_RETRY_SAFE_PREFIXES = ("playwright_", "cdp_", "web_", "search_", "get_weather", "maps_", "fetch", "recall", "unified_search")
+
 
 def _is_transient_error(msg: str) -> bool:
     low = msg.lower()
@@ -3117,7 +3152,7 @@ async def dispatch_call(name: str, arguments: dict, mcp_manager=None) -> str:
                     continue
                 # C2: hint injection for connection refused so LLM senses shell
                 if isinstance(result, str) and any(x in result for x in ("ERR_CONNECTION_REFUSED","ERR_CONNECTION_TIMED_OUT","net::ERR")):
-                    result += "\n---\nHint: dev server not reachable. 1) Check previous opencode_bash result for actual port (JSON port field, not 5174), 2) Read shell: opencode_bash('tasklist') or check vite.log, 3) Wait 5s and retry Playwright with returned port, 4) If vite failed (exit code), re-run npm install, 5) web_search_exa only if vite build error persists."
+                    result += "\n---\nHint: dev server not reachable. 1) Check the dev server is running and on which port, 2) check vite.log, 3) Wait 5s and retry Playwright with returned port, 4) If vite failed (exit code), re-run npm install, 5) web_search_exa only if vite build error persists."
                 # A4: best-effort token accounting for active project
                 try:
                     from backend.core.project_store import get_project_store
@@ -3131,18 +3166,6 @@ async def dispatch_call(name: str, arguments: dict, mcp_manager=None) -> str:
                     pass
                 return result
             except TypeError as e:
-                # Fix: retry without mcp_manager if fn doesn't accept it
-                if "mcp_manager" not in _expected_params(fn):
-                    try:
-                        loop2 = asyncio.get_running_loop()
-                        if asyncio.iscoroutinefunction(fn):
-                            result2 = await fn(**args)
-                        else:
-                            result2 = await loop2.run_in_executor(None, lambda: fn(**args))
-                        return result2
-                    except Exception as e2:
-                        logger.exception("Error executing local function '%s' (after argument repair)", name)
-                        return _actionable_error(name, fn, e2, notes)
                 logger.exception("Error executing local function '%s' (TypeError)", name)
                 return _actionable_error(name, fn, e, notes)
             except Exception as e:
@@ -3152,7 +3175,7 @@ async def dispatch_call(name: str, arguments: dict, mcp_manager=None) -> str:
                 if is_permanent:
                     logger.exception("Permanent error executing '%s'", name)
                     return f"Error executing {name}: {e}"
-                if is_transient and attempt < 2:
+                if is_transient and attempt < 2 and name.startswith(_RETRY_SAFE_PREFIXES):
                     backoff = 0.5 * (2 ** attempt)
                     logger.warning("Transient error '%s' attempt %d — backoff %.1fs", name, attempt+1, backoff)
                     await asyncio.sleep(backoff)
@@ -3172,7 +3195,7 @@ async def dispatch_call(name: str, arguments: dict, mcp_manager=None) -> str:
                     await asyncio.sleep(backoff)
                     continue
                 if isinstance(result, str) and any(x in result for x in ("ERR_CONNECTION_REFUSED","ERR_CONNECTION_TIMED_OUT","net::ERR")):
-                    result += "\n---\nHint: dev server not reachable. Check opencode_bash port JSON and retry with correct port."
+                    result += "\n---\nHint: dev server not reachable. Check the dev server port and retry."
                 return result
             except Exception as e:
                 msg = str(e)
