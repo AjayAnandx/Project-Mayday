@@ -34,6 +34,6 @@ export function useLocation() {
         () => { /* User denied — rely on IP fallback */ },
         { enableHighAccuracy: false, timeout: 10000 }
       )
-    })
+    }).catch(() => { /* backend unreachable — try again next mount */ })
   }, [])
 }

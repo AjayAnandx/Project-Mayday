@@ -25,8 +25,18 @@ const SUBMIT_SILENCE_MS = 1200
 const TTS_ECHO_COOLDOWN_MS = 1500
 const SENTENCE_RE = /^.*?[.!?](?:\s|$)/
 
-const stripMarkdown = (text: string): string => {
+// Remove HTML tags, repeating until stable so nested '<<b>script>' can't leave a tag behind
+const stripTags = (text: string): string => {
+  let prev: string
+  do {
+    prev = text
+    text = text.replace(/<[^>]{0,500}>/g, '')
+  } while (text !== prev)
   return text
+}
+
+const stripMarkdown = (text: string): string => {
+  return stripTags(text
     // Remove code blocks (```...```)
     .replace(/```[\s\S]*?```/g, '')
     // Remove inline code
@@ -34,7 +44,7 @@ const stripMarkdown = (text: string): string => {
     // Remove images ![alt](url)
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
     // Remove links [text](url)
-    .replace(/\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\[([^\]]{0,500})\]\([^)]{1,2000}\)/g, '$1')
     // Remove headers
     .replace(/^#{1,6}\s+/gm, '')
     // Remove bold/italic with ** **
@@ -52,9 +62,7 @@ const stripMarkdown = (text: string): string => {
     // Remove ordered list markers
     .replace(/^\d+\.\s+/gm, '')
     // Remove horizontal rules
-    .replace(/^[-*_]{3,}\s*$/gm, '')
-    // Remove HTML tags
-    .replace(/<[^>]*>/g, '')
+    .replace(/^[-*_]{3,}\s*$/gm, ''))
     // Collapse multiple spaces
     .replace(/[ \t]+/g, ' ')
     // Clean up multiple newlines
@@ -292,14 +300,14 @@ export function useBackendVoice({ sendMessage }: UseVoiceOptions) {
           stateRef.current = 'speaking'
           setState('speaking')
           stopRecognition()
-          speakNextSentence()
+          void speakNextSentence()
         }
       }
     }
   }, [speakNextSentence, stopRecognition])
 
   const flushTtsBuffer = useCallback(() => {
-    const remaining = stripMarkdown(ttsTextRef.current.replace(/```[\s\S]*$/, '').trim())
+    const remaining = stripMarkdown(ttsTextRef.current.split('```')[0].trim())
     ttsTextRef.current = ''
     if (remaining && stateRef.current !== 'idle') {
       ttsQueueRef.current.push(remaining)
@@ -307,7 +315,7 @@ export function useBackendVoice({ sendMessage }: UseVoiceOptions) {
         stateRef.current = 'speaking'
         setState('speaking')
         stopRecognition()
-        speakNextSentence()
+        void speakNextSentence()
       }
     } else if (stateRef.current !== 'idle') {
       isSendingRef.current = false

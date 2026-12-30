@@ -147,8 +147,6 @@ def gmail_read(message_id: str, account: str = "agent") -> str:
             return ("The personal inbox is not connected. Tell the user to click "
                     "'Watch personal inbox' on the Dashboard first.")
         return _need_auth_error()
-    except NeedsOAuth:
-        return _need_auth_error()
     except Exception as e:
         return f"Error reading Gmail message: {e}"
     h = _headers_of(msg)
@@ -246,10 +244,11 @@ def gmail_send(to: str, subject: str, text: str, html: str | None = None,
         rcpt = ", ".join([str(to)] + [str(x) for x in (cc or []) + (bcc or [])])
         files_note = f" with {len(attachments)} file(s)" if attachments else ""
         return file_confirm.request("email", attachments or [], f"Send this email{files_note} to {rcpt}?", extra=who,
-                                    lines=[f"To: {rcpt}", f"Subject: {subject}", (text or "")[:400], *(attachments or [])])
+                                    lines=[f"To: {rcpt}", f"Subject: {subject}", (text or "")[:400],
+                                           *_html_lines(html), *(attachments or [])])
     key = idempotency_key or f"mayday-{uuid.uuid4().hex[:12]}"
     try:
-        sent = send_message(to, subject or "", text or "", html=html, cc=cc,
+        sent = send_message(to, subject or "", text or "", html=html, cc=cc, bcc=bcc,
                             account="agent", idempotency_key=key,
                             attachments=attachments)
     except NeedsOAuth:
@@ -263,6 +262,16 @@ def gmail_send(to: str, subject: str, text: str, html: str | None = None,
     except Exception:
         pass
     return f"Email sent{cached} to {to} — subject '{subject}' (id: {mid})."
+
+
+def _html_lines(html: str | None) -> list[str]:
+    """The HTML part is what most clients display, so the approval card shows it too (as plain text)."""
+    if not html:
+        return []
+    import html as _h
+    import re
+    plain = re.sub(r"\s+", " ", _h.unescape(re.sub(r"(?is)<(script|style).*?</\1>|<[^>]+>", " ", html))).strip()
+    return [f"HTML version: {plain[:400]}"]
 
 
 def _sha(text: str | None, html: str | None = None) -> str:
@@ -298,7 +307,7 @@ def gmail_reply(message_id: str, text: str, html: str | None = None, confirm: st
     who = {"reply_to": message_id.strip(), "to": to, "subject": subject, "sha": _sha(text, html)}
     if not file_confirm.consume(confirm, "email", [], who):
         return file_confirm.request("email", [], f"Send this reply to {to}?", extra=who,
-                                    lines=[f"To: {to}", f"Subject: {subject}", (text or "")[:400]])
+                                    lines=[f"To: {to}", f"Subject: {subject}", (text or "")[:400], *_html_lines(html)])
     try:
         sent = send_message(to, subject, text or "", html=html, thread_id=thread_id or None,
                             in_reply_to=parent_mid or None, account="agent",

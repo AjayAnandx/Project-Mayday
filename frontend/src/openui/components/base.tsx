@@ -75,7 +75,7 @@ export const Table = defineComponent({
           {props.rows.map((r, i) => (
             <tr key={i} className="hover:bg-white/[0.02]">{r.map((cell, j) => (
               <td key={j} className="px-3 py-1.5 text-subtext1 align-top [&_p]:m-0">
-                {/\[.+\]\(.+\)|\*\*/.test(cell) ? <MarkdownRenderer content={cell} /> : cell}
+                {/\[[^\]\n]{1,500}\]\([^)\n]{1,2000}\)|\*\*/.test(cell) ? <MarkdownRenderer content={cell} /> : cell}
               </td>
             ))}</tr>
           ))}

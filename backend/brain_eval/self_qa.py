@@ -52,3 +52,21 @@ def score(items: list[dict]) -> dict:
 
 if __name__ == "__main__":
     print("self_qa", score(generate(50)))
+
+
+_ASK = ("These are your own records:\n{records}\n\nQuestion about yourself: {q}\n"
+        "Answer in one short sentence using only the records.")
+
+
+def score_model(items: list[dict], llm) -> dict:
+    """Model-level self-QA: the chat model answers from the same tool output. Measures how well the CURRENT
+    model reads its own records, so it changes when the model changes (score() above does not)."""
+    correct = 0
+    for i in items:
+        records = t.FUNCTIONS[i["tool"]](**i["args"])
+        try:
+            content, _ = llm.extract_response(llm.chat([{"role": "user", "content": _ASK.format(records=records[:3000], q=i["q"])}]))
+        except Exception:
+            content = ""
+        correct += str(i["expect"]).lower() in (content or "").lower()
+    return {"n": len(items), "correct": correct, "accuracy": correct / len(items) if items else 0.0}

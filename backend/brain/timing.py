@@ -203,7 +203,7 @@ def dissatisfaction(text: str, previous_user_texts: list[str] | None = None) -> 
 # ------------------------------------------------------------------ urgency
 _URGENT_WORDS = re.compile(r"\b(urgent|asap|immediately|today|tonight|eod|by tomorrow|deadline|overdue|"
                            r"action required|reminder|final notice|important|call me)\b", re.I)
-_BULK = re.compile(r"\b(newsletter|unsubscribe|digest|promo|offer|sale|jobs? alert|no-?reply|noreply)\b", re.I)
+_BULK = re.compile(r"\b(newsletter|unsubscribe|digest|promo|offer|sale|jobs? alert|no-?reply)\b", re.I)
 
 
 def urgency(sender: str, subject: str, snippet: str = "",

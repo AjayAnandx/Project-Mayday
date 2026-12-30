@@ -71,7 +71,7 @@ def _people_in(text: str) -> list[dict]:
     return out
 
 
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_EMAIL = re.compile(r"[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}")
 
 
 def _mail_people(text: str, people: list[dict]) -> list[dict]:

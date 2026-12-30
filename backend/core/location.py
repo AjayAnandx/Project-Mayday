@@ -3,7 +3,7 @@ import httpx
 from backend.core.config import load_config
 from backend.memory.knowledge_graph import get_graph
 
-_IPGEO_URL = "http://ip-api.com/json"
+_IPGEO_URL = "http://ip-api.com/json"  # NOSONAR: ip-api free tier has no HTTPS; response is coarse, non-secret
 
 
 def resolve_location() -> dict | None:

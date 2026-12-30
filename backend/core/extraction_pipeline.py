@@ -220,7 +220,7 @@ def _parse_json_rows(text: str) -> list[dict]:
     if not text:
         return []
     if text.startswith("```"):
-        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text).strip()
+        text = re.sub(r"^```(?:json)?", "", text).rstrip().removesuffix("```").strip()
     try:
         data = json.loads(text)
     except json.JSONDecodeError:

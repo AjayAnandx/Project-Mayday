@@ -159,7 +159,7 @@ export function GraphCanvas({ nodes, edges, onNodeClick, selectedNodeId }: Graph
       }
     }
 
-    init()
+    void init()
 
     return () => {
       mounted = false

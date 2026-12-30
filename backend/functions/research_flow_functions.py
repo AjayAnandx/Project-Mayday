@@ -12,7 +12,7 @@ from backend.core.research_store import RESEARCH_TYPES, get_research_store
 CURRENT_USER_TEXT: contextvars.ContextVar[str] = contextvars.ContextVar("research_user_text", default="")
 
 
-_HANDOFF = re.compile(r'^\[Voice realtime handoff\].*?What was heard: "(.*?)"\. ', re.S)
+_HANDOFF = re.compile(r'^\[Voice realtime handoff\].*?What was heard: "(.*?)"\. ', re.S)  # NOSONAR: anchored single attempt on an internal handoff prompt
 
 
 def user_words(text: str) -> str:
@@ -30,7 +30,7 @@ def set_user_text(text: str) -> None:
     CURRENT_USER_TEXT.set(user_words(text))
 
 
-_BUDGET_WORDS = re.compile(r"\d+\s*(min|minute|minutes|sources?|\$|usd|dollars?)|\$\s*\d", re.I)
+_BUDGET_WORDS = re.compile(r"\d\s*(min|minute|minutes|sources?|\$|usd|dollars?)|\$\s*\d", re.I)
 _LISTED_QUESTIONS = re.compile(r"(\?.*\?)|(^\s*(\d+[.)]|[-*•])\s+\S)", re.S | re.M)
 
 # Budget presets picked from the user's own words.

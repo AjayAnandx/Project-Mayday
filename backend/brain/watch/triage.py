@@ -84,7 +84,7 @@ def _fallback(text: str) -> tuple[str, float, str]:
 
 def _parse(content: str) -> Triage:
     s = (content or "").strip()
-    s = re.sub(r"^```(?:json)?|```$", "", s, flags=re.M).strip()
+    s = re.sub(r"(?:^```(?:json)?)|(?:```$)", "", s, flags=re.M).strip()
     start, end = s.find("{"), s.rfind("}")
     return Triage.model_validate(json.loads(s[start:end + 1] if start >= 0 else s))
 

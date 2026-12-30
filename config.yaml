@@ -400,7 +400,7 @@ mcp:
       lazy: true
     github:
       command: backend\bin\github-mcp-server.exe
-      args: ["stdio", "--toolsets", "repos,context"]
+      args: ["stdio", "--read-only", "--toolsets", "repos,context"]
       env:
         GITHUB_PERSONAL_ACCESS_TOKEN: ""  # Set via GITHUB_PERSONAL_ACCESS_TOKEN env var or .env
     exa:
@@ -559,3 +559,5 @@ self_model:             # Mayday's evidence-backed record of itself (backend/bra
   gate_rate: 0.80       # gated tools below this success rate ask the user to confirm first
   repo_path: "."
   status_log: docs/status-log.md
+  instance: ""          # second machine only: a name like "laptop"
+  peer_url: ""          # second machine only: the main Mayday URL to push self events to

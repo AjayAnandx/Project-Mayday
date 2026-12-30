@@ -21,7 +21,7 @@ export function useResearchTopics() {
     }
   }, [])
 
-  useEffect(() => { refresh() }, [refresh])
+  useEffect(() => { void refresh() }, [refresh])
   return { topics, loading, error, refresh }
 }
 
@@ -46,7 +46,7 @@ export function useResearchRuns(topic: string | null) {
     }
   }, [topic])
 
-  useEffect(() => { setRuns([]); setRun(null); setRunId(null); loadRuns() }, [loadRuns])
+  useEffect(() => { setRuns([]); setRun(null); setRunId(null); void loadRuns() }, [loadRuns])
 
   useEffect(() => {
     if (!topic || !runId) { setRun(null); return }
@@ -59,13 +59,13 @@ export function useResearchRuns(topic: string | null) {
         if (detail.status === 'running') {
           timer.current = window.setTimeout(tick, POLL_MS)
         } else {
-          loadRuns()  // refresh summaries once it finishes
+          void loadRuns()  // refresh summaries once it finishes
         }
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : 'Could not load run')
       }
     }
-    tick()
+    void tick()
     return () => { cancelled = true; if (timer.current) window.clearTimeout(timer.current) }
   }, [topic, runId, loadRuns])
 

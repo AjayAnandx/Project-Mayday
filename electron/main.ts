@@ -9,6 +9,7 @@ const isDev = !app.isPackaged
 
 function startBackend(): void {
   const backendPath = path.join(__dirname, '..', 'backend')
+  // NOSONAR: launches the user's own python from PATH, same as the dev scripts
   backendProcess = spawn('python', ['-m', 'uvicorn', 'backend.main:app', '--port', '8765'], {
     cwd: path.join(__dirname, '..'),
     stdio: 'pipe',

@@ -17,7 +17,7 @@ const DECISION: Record<WatchEvent['decision'], { label: string; cls: string }> =
 
 function when(iso: string) {
   const d = new Date(iso)
-  return isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
 /** "What I watched": every mail Mayday looked at, what it decided, and why. Most decisions are "ignored". */

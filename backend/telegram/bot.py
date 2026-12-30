@@ -13,10 +13,9 @@ def _is_authorized(chat_id: int, user_id: int | None = None) -> bool:
     cfg = _get_telegram_config()
     allowed = cfg.get("allowed_chat_ids") or []
     if not allowed:
-        # fail-open with warning (user hasn't set allowlist yet); allow all
-        # but log so they know to lock it down.
-        logger.warning("Telegram allowed_chat_ids empty — allowing chat %s (set to restrict)", chat_id)
-        return True
+        # fail closed: an empty allowlist must not expose the assistant to any Telegram user
+        logger.warning("Telegram allowed_chat_ids empty: refusing chat %s (add it to telegram.allowed_chat_ids)", chat_id)
+        return False
     try:
         allowed_set = {int(x) for x in allowed}
     except Exception:
@@ -61,10 +60,8 @@ async def _handle_free_text(update, context):
                 if path and Path(path).exists():
                     p = Path(path)
                     try:
-                        if p.suffix.lower() == ".pdf" or picked.get("kind") == "pdf":
-                            await context.bot.send_document(chat_id=chat_id, document=open(p, "rb"), filename=p.name)
-                        else:
-                            await context.bot.send_document(chat_id=chat_id, document=open(p, "rb"), filename=p.name)
+                        data = await asyncio.to_thread(p.read_bytes)
+                        await context.bot.send_document(chat_id=chat_id, document=data, filename=p.name)
                         return
                     except Exception as e:
                         await message.reply_text(f"⚠️ Could not send: {e}")
@@ -119,8 +116,8 @@ async def _handle_free_text(update, context):
 
     # Fire-and-forget LLM fact extraction (background)
     try:
-        from backend.api.chat import _background_remember
-        asyncio.create_task(_background_remember(llm, text, sess.conv.current_id, channel="telegram"))
+        from backend.api.chat import _background_remember, spawn_bg
+        spawn_bg(_background_remember(llm, text, sess.conv.current_id, channel="telegram"))
     except Exception:
         pass
 
@@ -148,6 +145,7 @@ async def _handle_free_text(update, context):
             active_skill=sess._active_skill,
             query_classifier=sess._query_classifier,
             humanize_output=_humanize_on(),
+            channel="telegram",
         )
     except Exception as e:
         logger.exception("Telegram _run_engine failed for chat %s: %s", chat_id, e)
@@ -197,7 +195,7 @@ async def _handle_document(update, context):
             os.close(fd)
             Path(tmp_path).write_bytes(data)
             from backend.functions.document_functions import upload_pdf
-            res = upload_pdf(file_path=tmp_path, filename=fname)
+            res = await asyncio.to_thread(upload_pdf, file_path=tmp_path, filename=fname)
             try:
                 os.unlink(tmp_path)
             except Exception:
@@ -206,10 +204,10 @@ async def _handle_document(update, context):
             return
         # CSV/XLSX -> uploads
         from backend.functions.data_import import save_uploaded_file
-        file_id = save_uploaded_file(data, fname)
+        file_id = await asyncio.to_thread(save_uploaded_file, data, fname)
         # Also run import_data preview
         from backend.functions.data_import import import_data
-        preview = import_data(file_id)
+        preview = await asyncio.to_thread(import_data, file_id)
         import json as _json
         if "error" in preview:
             await update.message.reply_text(f"Saved as `{file_id}` but preview failed: {preview['error']}")
@@ -278,9 +276,9 @@ async def run_telegram_bot():
     logger.info("Telegram bot starting polling…")
     # run_polling manages its own loop; we start it and await until cancelled
     # We use initialize/start/updater.start_polling/updater.idle pattern to allow cancellation via task.cancel()
-    await application.initialize()
-    await application.start()
     try:
+        await application.initialize()
+        await application.start()
         await application.updater.start_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=False)
         # Wait until cancelled
         stop = asyncio.Event()
@@ -312,10 +310,16 @@ async def run_telegram_bot():
 
 
 # Wrapper used by main.py lifespan to run as a cancellable task
-async def start_telegram_poller():
-    try:
-        await run_telegram_bot()
-    except asyncio.CancelledError:
-        raise
-    except Exception as e:
-        logger.exception("Telegram poller crashed: %s", e)
+async def start_telegram_poller(max_delay: float = 300.0):
+    """Run the bot; on a startup/network error retry with backoff (30s doubling, capped) instead of dying."""
+    delay = 30.0
+    while True:
+        try:
+            await run_telegram_bot()
+            return  # disabled / no token / not installed, or a clean stop
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.exception("Telegram poller crashed, retrying in %.0fs: %s", delay, e)
+        await asyncio.sleep(delay)
+        delay = min(delay * 2, max_delay)

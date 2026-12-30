@@ -153,7 +153,7 @@ def handle_tool_search(query: str, index: ToolIndex, current: list[dict]) -> tup
 
 
 # ------------------------------------------------------------------ memory-aware args
-_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")  # NOSONAR: anchored, applied to short single values
 _PRONOUN = re.compile(r"^(him|her|them|he|she|they)$", re.I)
 _RECIPIENT_ARGS = {"gmail_send": "to", "gmail_draft": "to", "plan_delegate": "email"}
 

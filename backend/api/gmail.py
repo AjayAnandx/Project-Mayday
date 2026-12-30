@@ -314,7 +314,7 @@ def gmail_auth_callback(code: str = Query(""), state: str = Query("")):
     mailboxes.set_status(account, "ok")
     if profile.get("historyId"):
         gmail_store.set_history_id(account, str(profile["historyId"]))
-    logger.info("Gmail connected: account=%s email=%s", account, email)
+    logger.info("Gmail connected: account=%s", account)
     return HTMLResponse(
         f"<html><body style='font-family:sans-serif;background:#050505;color:#e5e5e5;padding:40px'>"
         f"<h2 style='color:#22c55e'>Mayday Gmail connected</h2>"

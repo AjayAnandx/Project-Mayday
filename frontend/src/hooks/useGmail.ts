@@ -91,7 +91,7 @@ export function useGmail(pollMs = 30000): UseGmailReturn {
       }
     }
 
-    fetchOnce()
+    void fetchOnce()
     if (pollMs > 0) timer = setInterval(fetchOnce, pollMs)
     // Re-check right after the OAuth tab closes (user returns to Mayday)
     const onFocus = () => fetchOnce()

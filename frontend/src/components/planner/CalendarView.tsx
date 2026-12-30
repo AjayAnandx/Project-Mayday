@@ -160,6 +160,8 @@ export function CalendarView({ onOpen, onCreate }: Props) {
             return (
               <div key={ds}
                    onClick={() => onCreate({ kind: 'event', start_at: ds })}
+                   role="button" tabIndex={0}
+                   onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onCreate({ kind: 'event', start_at: ds }) } }}
                    onDragOver={e => e.preventDefault()}
                    onDrop={e => dropAt(e, day, true)}
                    className={cn('bg-[#0b0b0b] p-1.5 min-h-[84px] flex flex-col gap-1 cursor-pointer hover:bg-white/[0.02]', !inMonth && 'opacity-40')}>
@@ -240,6 +242,7 @@ export function CalendarView({ onOpen, onCreate }: Props) {
               {unscheduled.length === 0 && <p className="text-[11px] text-overlay1">Nothing waiting for a slot.</p>}
               {unscheduled.map(t => (
                 <div key={t.id} draggable onDragStart={e => onDragStart(e, t)} onClick={() => onOpen(t)}
+                     role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(t) } }}
                      className="flex items-center gap-1.5 rounded-xl bg-white/[0.03] border border-white/[0.05] px-2 py-1.5 text-xs text-subtext1 cursor-grab active:cursor-grabbing hover:bg-white/[0.06]">
                   <GripVertical className="h-3 w-3 text-overlay0 shrink-0" />
                   <span className="truncate flex-1">{t.title}</span>

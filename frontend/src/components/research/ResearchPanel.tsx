@@ -224,7 +224,7 @@ export function ResearchPanel() {
         <main className="flex-1 min-w-0 min-h-0 overflow-y-auto space-y-4 pb-6">
           {creating !== null && (
             <NewRunForm key={creating} initialTopic={creating} onCancel={() => setCreating(null)}
-                        onStarted={t => { setCreating(null); refresh(); setTopic(t); setTab('answers'); setTimeout(reload, 300) }} />
+                        onStarted={t => { setCreating(null); void refresh(); setTopic(t); setTab('answers'); setTimeout(reload, 300) }} />
           )}
           {creating === null && !topic && !loading && (
             <div className="rounded-[20px] bg-hatch border border-white/[0.04] flex flex-col items-center gap-2 py-16 text-center px-6">

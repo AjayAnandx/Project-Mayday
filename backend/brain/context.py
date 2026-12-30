@@ -118,7 +118,7 @@ class Embedder:
             if n["type"] in _SKIP_TYPES:
                 continue
             text = self.node_text(n)
-            h = hashlib.sha1(text.encode("utf-8")).hexdigest()
+            h = hashlib.sha1(text.encode("utf-8"), usedforsecurity=False).hexdigest()  # change detection only
             if hashes.get(nid) != h:
                 todo.append((nid, text, h))
         done = 0

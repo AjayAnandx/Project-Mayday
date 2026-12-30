@@ -21,7 +21,7 @@ _RE_LINK = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 _RE_HEADING = re.compile(r"^(#{1,6})\s+(.*)")
 _RE_UL = re.compile(r"^[-*]\s+(.*)")
 _RE_OL = re.compile(r"^\d+\.\s+(.*)")
-_RE_TABLE_SEP = re.compile(r"^\s*\|?[\s|:\-]+\|[\s|:\-]*$")
+_RE_TABLE_SEP = re.compile(r"^(?=.+\|)[\s|:\-]+$")
 
 
 def _escape_html(s: str) -> str:

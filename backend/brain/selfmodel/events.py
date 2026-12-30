@@ -50,7 +50,7 @@ def _error_class(result) -> str:
     return re.sub(r"[^\w .-]", "", head)[:80]
 
 
-def record_tool_calls(conv_id: str, tool_calls_log: list[dict], model: str = "") -> int:
+def record_tool_calls(conv_id: str, tool_calls_log: list[dict], model: str = "", channel: str = "") -> int:
     ts = now_utc()
     n = 0
     for i, c in enumerate(tool_calls_log or []):
@@ -64,6 +64,8 @@ def record_tool_calls(conv_id: str, tool_calls_log: list[dict], model: str = "")
             err = _error_class(c.get("result"))
             if err:
                 summary += f": {err}"
+        if channel and channel != "web":
+            summary += f" (via {channel})"
         n += record("tool_call", summary, f"tool:{conv_id}:{ts}:{i}", ts=ts, tool=tool, ok=ok,
                     conversation_id=conv_id or None, model=model or None)
     return n

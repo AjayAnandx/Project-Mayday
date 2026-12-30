@@ -43,7 +43,7 @@ export function useGraph() {
   }, [])
 
   useEffect(() => {
-    fetchGraph()
+    void fetchGraph()
   }, [fetchGraph])
 
   return { graphData, loading, error, fetchGraph, searchGraph, fetchNode }

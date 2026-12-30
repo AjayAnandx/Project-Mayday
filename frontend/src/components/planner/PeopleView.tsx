@@ -56,7 +56,7 @@ export function PeopleView({ people, onOpen }: { people: Person[]; onOpen: (i: P
       <div className="rounded-[20px] bg-[#0b0b0b] border border-white/[0.06] p-3 flex flex-col gap-3">
         <div className="space-y-2">
           <input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="Name" aria-label="New person name" className={field}
-                 onKeyDown={e => { if (e.key === 'Enter') add() }} />
+                 onKeyDown={e => { if (e.key === 'Enter') add().catch(console.error) }} />
           <div className="flex gap-2">
             <input value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} placeholder="Email (for follow-ups)" aria-label="Email" className={field} />
           </div>

@@ -31,5 +31,5 @@ async function report(tab) {
   } catch { /* Mayday not running: skip quietly */ }
 }
 
-chrome.tabs.onUpdated.addListener((_id, change, tab) => { if (change.status === 'complete') report(tab) })
-chrome.tabs.onActivated.addListener(async ({ tabId }) => { report(await chrome.tabs.get(tabId)) })
+chrome.tabs.onUpdated.addListener((_id, change, tab) => { if (change.status === 'complete') void report(tab) })
+chrome.tabs.onActivated.addListener(({ tabId }) => { chrome.tabs.get(tabId).then(report).catch(() => {}) })

@@ -73,7 +73,7 @@ function RecurrenceEditor({ value, onChange }: { value: PlanRecurrence | null; o
                       onClick={() => {
                         const set = new Set(value.byweekday ?? [])
                         if (on) set.delete(i); else set.add(i)
-                        onChange({ ...value, byweekday: [...set].sort() })
+                        onChange({ ...value, byweekday: [...set].sort((a, b) => a - b) })
                       }}
                       className={cn('flex-1 py-1.5 rounded-lg text-[11px] font-medium transition-colors',
                         on ? 'bg-green text-black' : 'bg-white/[0.04] text-subtext0 hover:bg-white/[0.08]')}>
@@ -195,9 +195,9 @@ export function ItemDrawer({ item, defaults, people, onClose }: {
       </div>
 
       <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-        <input autoFocus={isNew} value={d.title ?? ''} onChange={e => set('title', e.target.value)} placeholder="What needs doing?"
+        <input autoFocus={isNew} /* NOSONAR: focus the title of a freshly opened new-item drawer */ value={d.title ?? ''} onChange={e => set('title', e.target.value)} placeholder="What needs doing?"
                aria-label="Title" className="w-full bg-transparent text-lg font-medium text-text placeholder:text-overlay0 focus:outline-none"
-               onKeyDown={e => { if (e.key === 'Enter') save() }} />
+               onKeyDown={e => { if (e.key === 'Enter') void save() }} />
 
         {kind === 'waiting' && (
           <div className="rounded-2xl bg-white/[0.03] border border-white/[0.05] p-3 space-y-3">
@@ -208,7 +208,7 @@ export function ItemDrawer({ item, defaults, people, onClose }: {
               <datalist id="pl-people">{people.map(p => <option key={p.id} value={p.name} />)}</datalist>
             </div>
             <div>
-              <label className={label}>Follow up on</label>
+              <p className={label}>Follow up on</p>
               <DateTimeField value={d.follow_up_at ?? null} onChange={v => set('follow_up_at', v)} />
             </div>
             {item && (
@@ -242,13 +242,13 @@ export function ItemDrawer({ item, defaults, people, onClose }: {
         </div>
         {kind === 'event' && hasTime(d.start_at) && (
           <div>
-            <label className={label}>Ends</label>
+            <p className={label}>Ends</p>
             <DateTimeField value={d.end_at ?? null} onChange={v => set('end_at', v)} />
           </div>
         )}
 
         <div>
-          <label className={label}>Repeat</label>
+          <p className={label}>Repeat</p>
           <RecurrenceEditor value={d.recurrence ?? null} onChange={v => set('recurrence', v)} />
         </div>
 
@@ -319,7 +319,7 @@ export function ItemDrawer({ item, defaults, people, onClose }: {
         )}
 
         <div>
-          <label className={label}>Checklist</label>
+          <p className={label}>Checklist</p>
           <ul className="space-y-1">
             {(d.checklist ?? []).map((c, i) => (
               <li key={c.id ?? i} className="flex items-center gap-2 group">

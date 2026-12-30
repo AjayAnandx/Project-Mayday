@@ -404,13 +404,17 @@ def _nightly_self(now: datetime, llm) -> dict:
     """Self-model daily jobs, each independent: a failure in one never stops the others."""
     out = {}
     yesterday = (now.date() - timedelta(days=1)).isoformat()
-    from backend.brain.selfmodel import capabilities, episodes, events, evolution, metrics
+    from backend.brain.selfmodel import capabilities, continuity, episodes, events, evolution, metrics, tuning
+    from backend.brain.selfmodel import _cfg as _scfg
     for name, fn in (("snapshot", lambda: bool(capabilities.snapshot(now))),
                      ("strengths", lambda: metrics.refresh_strengths(now)),
                      ("git", evolution.ingest_git),
                      ("status_log", evolution.ingest_status_log),
                      ("ledger", lambda: events.ingest_ledger(now)),
-                     ("episode", lambda: bool(llm is not None and episodes.write_self_episode(yesterday, llm)))):
+                     ("episode", lambda: bool(llm is not None and episodes.write_self_episode(yesterday, llm))),
+                     ("model_compare", lambda: bool(continuity.compare_models(now, llm=llm))),
+                     ("prompt_rollbacks", lambda: tuning.check_rollbacks(now)),
+                     ("push_peer", lambda: continuity.push_to_peer(_scfg()["peer_url"], _scfg()["instance"]))):
         try:
             out[name] = fn()
         except Exception as e:
@@ -433,6 +437,16 @@ def weekly(now: datetime, llm=None) -> dict:
         out["self_facts"] = len(self_reflect(now, llm))
     except Exception as e:
         logger.debug("self reflect failed: %s", e)
+    try:
+        from backend.brain.selfmodel import growth, relational
+        out["self_proposals"] = growth.propose_improvements()
+        from backend.brain.selfmodel import tuning
+        out["prompt_rule"] = bool(tuning.propose(llm))
+        from backend.brain.selfmodel import continuity
+        out["self_qa_model"] = continuity.measure_model(llm)
+        out["state_of_us"] = relational.maybe_yearly(now, llm)
+    except Exception as e:
+        logger.debug("self growth/yearly failed: %s", e)
     return out
 
 

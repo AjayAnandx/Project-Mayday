@@ -138,7 +138,60 @@ def capabilities_at_tool(date: str) -> str:
             f"Tools: {', '.join(t['name'] for t in m.get('tools', []))}")
 
 
+@_safe
+def self_fix_brief(tool: str) -> str:
+    from backend.brain.selfmodel.growth import fix_brief
+    return fix_brief(tool)
+
+
+@_safe
+def my_autonomy(group: str = "", revoke: bool = False) -> str:
+    """Chat may only take autonomy away; giving it back is the user's (POST /api/brain/self/autonomy)."""
+    from backend.brain.selfmodel import relational as rel
+    if group and revoke:
+        try:
+            rel.set_revoked(group, True)
+        except ValueError as e:
+            return str(e)
+    rows = rel.autonomy()
+    if not rows:
+        return "I have no recorded tool calls yet, so no autonomy is earned."
+    return "\n".join(f"{r['group']}: {r['level']} ({r['ok']}/{r['calls']} ok)" for r in rows)
+
+
+@_safe
+def state_of_us(year: int | None = None) -> str:
+    import json
+    year = int(year or datetime.now().year - 1)
+    raw = _store().get_meta(f"state_of_us:{year}")
+    if not raw:
+        return f"I have not written a review for {year}. It is written each January from my records."
+    secs = json.loads(raw)["sections"]
+    names = {"did": "What I did", "wrong": "What I got wrong", "learned": "What I learned", "propose": "What I propose"}
+    return "\n".join(f"{names[k]}:\n" + "\n".join(f"- {i['text']} [{', '.join(i['evidence'])}]" for i in v)
+                     for k, v in secs.items() if v) or f"My {year} review has no evidence-backed lines."
+
+
 TOOL_DEFINITIONS = [
+    {"type": "function", "function": {
+        "name": "self_fix_brief",
+        "description": "Writes a test-first Claude Code task to fix one of Mayday's own failing tools, from its "
+                       "recorded failures. Mayday never applies it; the user runs it on a branch and merges.",
+        "parameters": {"type": "object", "properties": {
+            "tool": {"type": "string", "description": "The failing tool name, e.g. gmail_send"}},
+            "required": ["tool"]}}},
+    {"type": "function", "function": {
+        "name": "my_autonomy",
+        "description": "Shows the autonomy Mayday has earned per tool group from its track record. Pass group and "
+                       "revoke=true ONLY when the user asks to take autonomy away. Restoring it is done by the "
+                       "user in the app, not by this tool.",
+        "parameters": {"type": "object", "properties": {
+            "group": {"type": "string"}, "revoke": {"type": "boolean"}}}}},
+    {"type": "function", "function": {
+        "name": "state_of_us",
+        "description": "Mayday's yearly evidence-linked review of the year with the user.",
+        "parameters": {"type": "object", "properties": {
+            "year": {"type": "integer", "description": "Default: last year"}}}}},
     {"type": "function", "function": {
         "name": "whoami",
         "description": "Answers from Mayday's own recorded history: who Mayday is, its model, tool count, recent "
@@ -174,5 +227,6 @@ TOOL_DEFINITIONS = [
 ]
 
 FUNCTIONS = {"whoami": whoami, "my_changes": my_changes, "my_activity": my_activity,
-             "my_performance": my_performance, "capabilities_at": capabilities_at_tool}
+             "my_performance": my_performance, "capabilities_at": capabilities_at_tool,
+             "self_fix_brief": self_fix_brief, "my_autonomy": my_autonomy, "state_of_us": state_of_us}
 TOOL_NAMES = set(FUNCTIONS)

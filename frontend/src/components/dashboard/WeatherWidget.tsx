@@ -7,12 +7,12 @@ const EMOJI = /(☀️|🌤️|⛅|☁️|🌫️|🌦️|🌧️|🌨️|❄️
 function parse(raw: string) {
   const lines = raw.split('\n').map(l => l.trim()).filter(Boolean)
   const cur = lines.find(l => l.startsWith('Current:')) ?? ''
-  const temp = cur.match(/Temperature: ([\d.-]+)°C/)?.[1]
-  const condition = cur.match(/°C,\s*([^,]+?),/)?.[1]?.trim()
+  const temp = cur.match(/Temperature: ([\d.-]{1,10})°C/)?.[1]
+  const condition = cur.match(/°C, ?([^,]{1,80}),/)?.[1]?.trim()
   const humidity = cur.match(/Humidity: (\d+)%/)?.[1]
   const wind = cur.match(/Wind: ([\d.]+) km\/h/)?.[1]
   const icon = cur.match(EMOJI)?.[1] ?? '🌤️'
-  const range = lines.find(l => /^\d{4}-\d{2}-\d{2}:/.test(l))?.match(/(-?\d+)-(-?\d+)°C/)
+  const range = lines.find(l => /^\d{4}-\d{2}-\d{2}:/.test(l))?.match(/(-?\d{1,3})-(-?\d{1,3})°C/)
   return { temp, condition, humidity, wind, icon, lo: range?.[1], hi: range?.[2] }
 }
 

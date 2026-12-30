@@ -1,5 +1,4 @@
 """Per-chat Telegram session — holds ConversationManager + lazy engine components."""
-import asyncio
 import logging
 import time
 from collections import OrderedDict
@@ -143,7 +142,6 @@ class TelegramSession:
 
 # Global LRU registry
 _sessions: OrderedDict[int, TelegramSession] = OrderedDict()
-_sessions_lock = asyncio.Lock() if False else None  # we use thread-safe dict for sync access; bot runs in single thread
 
 def get_session(chat_id: int) -> TelegramSession:
     if chat_id in _sessions:
@@ -158,18 +156,15 @@ def get_session(chat_id: int) -> TelegramSession:
         oldest_id, evicted = _sessions.popitem(last=False)
         try:
             if getattr(evicted, "_mcp", None):
-                import asyncio as _asyncio
                 try:
-                    _asyncio.create_task(evicted._mcp.close())
+                    from backend.api.chat import spawn_bg
+                    spawn_bg(evicted._mcp.close())
                 except Exception:
                     pass
         except Exception:
             pass
         logger.info("TelegramSession LRU evicted %s", oldest_id)
     return sess
-
-def get_all_sessions() -> dict[int, TelegramSession]:
-    return dict(_sessions)
 
 async def close_all_sessions():
     for sess in list(_sessions.values()):

@@ -16,7 +16,8 @@ NO_FEELINGS = ("Describe yourself only through recorded facts and behaviour. "
 
 _DEFAULTS = {"enabled": True, "min_calls": 10, "strong_rate": 0.95, "weak_rate": 0.70, "window_days": 30,
              "gate_tools": ["gmail_send", "gmail_reply", "delete_file", "send_telegram"], "gate_rate": 0.80,
-             "repo_path": ".", "status_log": "docs/status-log.md"}
+             "repo_path": ".", "status_log": "docs/status-log.md",
+             "instance": "", "peer_url": ""}  # set both on a second machine to push its self events to the main one
 
 
 def _cfg() -> dict:

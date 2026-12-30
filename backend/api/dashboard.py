@@ -326,11 +326,12 @@ def get_ai_news():
                 "cached_at": datetime.now(timezone.utc).isoformat(),
                 "error": f"Exa API error: HTTP {resp.status_code}",
             }
-    except Exception as e:
+    except Exception:
+        logger.exception("AI news fetch failed")
         result = {
             "articles": [],
             "cached_at": datetime.now(timezone.utc).isoformat(),
-            "error": str(e),
+            "error": "AI news unavailable",
         }
 
     _ai_news_cache = result

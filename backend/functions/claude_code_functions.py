@@ -33,6 +33,16 @@ def _git(d: Path, *args: str) -> str:
     return (r.stdout or "").strip()
 
 
+def _git_ok(d: Path, *args: str) -> bool:
+    """Like _git but reports whether git succeeded (exit code 0)."""
+    try:
+        r = subprocess.run(["git", *args], cwd=d, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=120, creationflags=_NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        return False
+    return r.returncode == 0
+
+
 def _ensure_repo(d: Path):
     if not (d / ".git").exists():
         _git(d, "init", "-q")

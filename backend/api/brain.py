@@ -716,7 +716,7 @@ def prep_add_action(pid: str, index: int):
     if not 0 <= index < len(items):
         raise HTTPException(400, "no such action item")
     import re as _re
-    title = _re.sub(r"(\[\d+\])+\s*$", "", items[index]).strip()
+    title = _re.sub(r"(\[\d+\])+\s*$", "", items[index]).strip()  # NOSONAR: short action-item line
     act = execute("planner_create_task", {"title": title, "due_at": (p.get("starts_at") or "")[:10] or None},
                   mode="approved", why=f"Action item from the prep pack for \"{p['title']}\".",
                   evidence=[f"p:{p['target_id']}"])
@@ -858,3 +858,162 @@ def self_timeline(since: str | None = None):
     _store()
     return list_events(since=since, kinds=("milestone", "code_change", "capability_added", "capability_removed",
                                            "model_change"), limit=1000, ascending=True)
+
+
+# ---- Self-model levels 5-7: proposals, continuity, relational ----
+
+class BundleBody(BaseModel):
+    passphrase: str
+    data: str = ""  # base64 bundle, for import
+    replace: bool = False  # import: swap this instance's self records for the bundle
+
+
+@router.get("/self/proposals")
+def self_proposals():
+    from backend.brain.selfmodel.growth import candidates
+    _store()
+    return candidates()
+
+
+@router.post("/self/export")
+def self_export(body: BundleBody):
+    import base64
+    from backend.brain.selfmodel.continuity import export_bundle
+    _store()
+    try:
+        return {"bundle": base64.b64encode(export_bundle(body.passphrase)).decode()}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post("/self/import")
+def self_import(body: BundleBody):
+    import base64
+    import binascii
+    from backend.brain.selfmodel.continuity import import_bundle
+    _store()
+    try:
+        return import_bundle(base64.b64decode(body.data, validate=True), body.passphrase, body.replace)
+    except (ValueError, binascii.Error) as e:
+        raise HTTPException(400, str(e))
+
+
+@router.get("/self/agent-card")
+def self_agent_card():
+    from backend.brain.selfmodel.continuity import agent_card
+    _store()
+    return agent_card()
+
+
+class AutonomyBody(BaseModel):
+    group: str
+    revoke: bool
+
+
+@router.get("/self/autonomy")
+def self_autonomy():
+    from backend.brain.selfmodel.relational import autonomy
+    _store()
+    return autonomy()
+
+
+@router.post("/self/autonomy")
+def self_autonomy_set(body: AutonomyBody):
+    from backend.brain.selfmodel.relational import set_revoked
+    _store()
+    try:
+        return {"revoked": set_revoked(body.group, body.revoke)}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.get("/self/relationship")
+def self_relationship(since: str | None = None):
+    from backend.brain.selfmodel.relational import timeline
+    _store()
+    return timeline(since)
+
+
+@router.get("/self/state-of-us/{year}")
+def self_state_of_us(year: int):
+    import json as _json
+    raw = _store().get_meta(f"state_of_us:{year}")
+    if not raw:
+        raise HTTPException(404, "no review for that year")
+    return _json.loads(raw)
+
+
+class FixBody(BaseModel):
+    target: str
+
+
+@router.get("/self/fix-runs")
+def self_fix_runs():
+    from backend.brain.selfmodel.growth import fix_runs
+    _store()
+    return list(reversed(fix_runs()))
+
+
+@router.post("/self/fix")
+def self_fix(body: FixBody):
+    from backend.brain.selfmodel.growth import start_fix
+    _store()
+    return {"message": start_fix(body.target)}
+
+
+class RuleBody(BaseModel):
+    approve: bool
+
+
+@router.get("/self/prompt-rules")
+def self_prompt_rules():
+    from backend.brain.selfmodel.tuning import rules
+    _store()
+    return list(reversed(rules()))
+
+
+@router.post("/self/prompt-rules/{rule_id}")
+def self_prompt_rule_decide(rule_id: str, body: RuleBody):
+    from backend.brain.selfmodel.tuning import decide
+    _store()
+    try:
+        return decide(rule_id, body.approve)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class GrantBody(BaseModel):
+    group: str
+
+
+@router.post("/self/autonomy/grant")
+def self_autonomy_grant(body: GrantBody):
+    from backend.brain.selfmodel.relational import grant
+    _store()
+    try:
+        return {"granted": grant(body.group)}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class IngestBody(BaseModel):
+    instance: str
+    events: list[dict]
+
+
+@router.post("/self/events/ingest")
+def self_events_ingest(body: IngestBody):
+    """Another Mayday instance (same owner, PC/tailnet only via client_allowed) adds its self events."""
+    from backend.brain.selfmodel.continuity import ingest_remote
+    _store()
+    try:
+        return {"stored": ingest_remote(body.instance, body.events)}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.get("/self/qa-scores")
+def self_qa_scores():
+    from backend.brain.selfmodel.continuity import qa_scores
+    _store()
+    return qa_scores()

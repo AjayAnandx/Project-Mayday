@@ -138,7 +138,7 @@ export function ChatPanel() {
     e.preventDefault()
     setDragOver(false)
     dragCountRef.current = 0
-    uploadFiles(e.dataTransfer.files)
+    void uploadFiles(e.dataTransfer.files)
   }, [uploadFiles])
 
   const submit = (text = input) => {
@@ -288,7 +288,7 @@ export function ChatPanel() {
             />
             <div className="flex items-center gap-1 px-2 pb-2">
               <input ref={fileRef} type="file" accept=".pdf,application/pdf,image/*" multiple className="hidden"
-                     onChange={e => { uploadFiles(e.target.files); e.target.value = '' }} />
+                     onChange={e => { void uploadFiles(e.target.files); e.target.value = '' }} />
               <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading}
                       title="Attach a PDF or photos" aria-label="Attach a PDF or photos"
                       className="w-8 h-8 rounded-full flex items-center justify-center text-overlay1 hover:text-text hover:bg-white/5 disabled:opacity-40">

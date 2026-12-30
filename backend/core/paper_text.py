@@ -33,7 +33,7 @@ def clean_pdf_text(pages: list[str]) -> str:
     text = "\n".join(pages)
     text = text.replace("\r", "")
     text = re.sub(r"(\w)-\n(\w)", r"\1\2", text)              # hyphen-
-    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = "\n".join(line.rstrip(" \t") for line in text.split("\n"))
     text = re.sub(r"(?<![.!?:\n])\n(?!\n)(?=[a-z(])", " ", text)  # soft line wraps inside sentences
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()

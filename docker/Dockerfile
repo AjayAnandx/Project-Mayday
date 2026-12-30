@@ -21,3 +21,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && pip3 install playwright
 
 WORKDIR /workspace
+# pwuser ships with the Playwright base image
+RUN chown pwuser:pwuser /workspace
+USER pwuser

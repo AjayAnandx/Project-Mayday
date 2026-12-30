@@ -7,6 +7,7 @@ import time
 import uuid
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
+from backend.core.safe_path import safe_join
 
 from backend.core.config import load_config
 from backend.db.database import Database
@@ -220,7 +221,7 @@ class ProjectStore:
     # ------------------------------------------------------------------
 
     def _event_log_path(self, folder: str) -> Path:
-        return self._projects_dir / folder / "task_events.log"
+        return safe_join(self._projects_dir, folder, "task_events.log")
 
     def _append_event(self, folder: str, event_type: str, payload: dict):
         try:
@@ -593,7 +594,7 @@ class ProjectStore:
         if len(result) > ARTIFACT_THRESHOLD:
             folder = project.get("folder", "unknown")
             task_id = task.get("id", "unknown")
-            artifact_dir = self._projects_dir / folder / "tasks" / task_id
+            artifact_dir = safe_join(self._projects_dir, folder, "tasks", task_id)
             try:
                 artifact_dir.mkdir(parents=True, exist_ok=True)
                 artifact_path = artifact_dir / "result.md"
@@ -703,7 +704,7 @@ class ProjectStore:
             files = get_project_index().search(folder, limit=5) if folder else []
             if not files:
                 # fallback: list files directly
-                proj_dir = self._projects_dir / folder if folder else None
+                proj_dir = safe_join(self._projects_dir, folder) if folder else None
                 if proj_dir and proj_dir.is_dir():
                     for entry in sorted(proj_dir.iterdir(), key=lambda p: p.name)[:10]:
                         if entry.is_file():
@@ -901,7 +902,7 @@ class ProjectStore:
 
             project_id = "proj_" + uuid.uuid4().hex[:12]
             folder_name = _slugify(name)
-            folder_path = self._projects_dir / folder_name
+            folder_path = safe_join(self._projects_dir, folder_name)
 
             project = {
                 "id": project_id,
@@ -1327,7 +1328,7 @@ class ProjectStore:
 
     def get_outputs_dir(self, project: dict) -> Path:
         folder = project.get("folder", "unknown")
-        return self._projects_dir / folder / "outputs"
+        return safe_join(self._projects_dir, folder, "outputs")
 
     def list_outputs(self, project_id: str) -> list[dict]:
         """List generated chart outputs (chart_*/ directories) newest first."""
@@ -1403,7 +1404,7 @@ class ProjectStore:
         if idx is None:
             return self._projects_dir / "unknown" / "pdfs"
         folder = self._projects[idx].get("folder", "unknown")
-        return self._projects_dir / folder / "pdfs"
+        return safe_join(self._projects_dir, folder, "pdfs")
 
     def add_document(self, project_id: str, doc_id: str) -> bool:
         with self._lock:

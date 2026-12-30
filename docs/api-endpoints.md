@@ -66,6 +66,21 @@ Moved out of CLAUDE.md. The live source of truth is `backend/api/` (FastAPI also
 | `GET` | `/api/brain/self/episodes` | Daily self-episodes with cited highlights/struggles/learned (`?limit=30`) |
 | `GET` | `/api/brain/self/capabilities` | Capability manifest at `?at=` (or latest); 404 if none |
 | `GET` | `/api/brain/self/timeline` | Milestones, code changes, capability and model changes, oldest first (`?since=`) |
+| `GET` | `/api/brain/self/proposals` | Level 5: self-improvement cards Mayday would submit this week (weak tools, struggles) |
+| `POST` | `/api/brain/self/export` | `{passphrase}` (≥ 8 chars) → `{bundle}`: base64 Fernet-encrypted self tables + self meta |
+| `POST` | `/api/brain/self/import` | `{passphrase, data, replace?}`. Without `replace`, it returns 400 if this instance has its own, different self records |
+| `GET` | `/api/brain/self/agent-card` | A2A-style agent card built from the latest capability snapshot |
+| `GET` | `/api/brain/self/autonomy` | Per tool group: calls, ok, rate, level (earned / normal / confirm / revoked) |
+| `POST` | `/api/brain/self/autonomy` | `{group, revoke}`: revoke or restore autonomy (restoring is only possible here, not from chat) |
+| `GET` | `/api/brain/self/relationship` | User drift + Mayday change events on one timeline (`?since=`) |
+| `GET` | `/api/brain/self/state-of-us/{year}` | The stored yearly review, with cited lines; 404 if none |
+| `GET` | `/api/brain/self/fix-runs` | Self-fix branches, newest first (status running / ready_for_review / failed_checks / rejected / error) |
+| `POST` | `/api/brain/self/fix` | `{target}`: start a self-fix run in the background (one at a time; never merged) |
+| `GET` | `/api/brain/self/prompt-rules` | Rules Mayday proposed for its own prompt (pending / active / rejected / retired / rolled_back) |
+| `POST` | `/api/brain/self/prompt-rules/{id}` | `{approve}`: adopt a pending rule, or reject / retire one |
+| `POST` | `/api/brain/self/autonomy/grant` | `{group}`: let an earned group's reversible proactive actions run without asking (400 if not earned) |
+| `GET` | `/api/brain/self/qa-scores` | Model-level self-QA per chat model: `{model: {n, correct, accuracy, ts}}` |
+| `POST` | `/api/brain/self/events/ingest` | `{instance, events}`: another Mayday instance adds its self events (stored as `inst:<instance>:…`) |
 
 ### WebSocket
 | Path | Description |

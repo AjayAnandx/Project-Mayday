@@ -280,6 +280,7 @@ async def run_worker_job(ctx: WorkerContext, browser_ws, tool_name: str,
             pending_suggestion=[], active_skill=[],
             query_classifier=ctx.query_classifier,
             humanize_output=False,
+            channel="voice",
         )
     except asyncio.CancelledError:
         try:

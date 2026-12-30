@@ -20,10 +20,10 @@ export function GoalsAndState() {
       setIntents(i.intents ?? []); setState(s)
     } catch { /* empty */ }
   }, [])
-  useEffect(() => { load() }, [load])
+  useEffect(() => { void load() }, [load])
 
   const verdict = async (id: string, v: 'confirm' | 'reject') => {
-    await fetch(`/api/brain/intents/${id}/${v}`, { method: 'POST' }); load()
+    await fetch(`/api/brain/intents/${id}/${v}`, { method: 'POST' }); void load()
   }
   const correct = async (dim: string, value: number) => {
     const r = await fetch('/api/brain/state/correct', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dim, value }) })

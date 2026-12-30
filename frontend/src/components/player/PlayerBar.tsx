@@ -37,7 +37,7 @@ interface PlayerBarProps {
 }
 
 function fmt(t: number) {
-  if (!isFinite(t) || t < 0) return '0:00'
+  if (!Number.isFinite(t) || t < 0) return '0:00'
   const m = Math.floor(t / 60)
   const s = Math.floor(t % 60)
   return `${m}:${String(s).padStart(2, '0')}`
@@ -184,7 +184,7 @@ export function PlayerBar({
           </button>
           <input
             type="range" min={0} max={1} step={0.05} value={volume}
-            onChange={e => onVolume(parseFloat(e.target.value))}
+            onChange={e => onVolume(Number.parseFloat(e.target.value))}
             className="w-20 accent-green h-1"
             title="Volume"
           />
@@ -225,15 +225,11 @@ export function PlayerBar({
       {/* seek bar */}
       <div className="px-3 sm:px-4 pb-2 flex items-center gap-2">
         <span className="text-[10px] font-mono text-overlay0 w-8 text-right">{fmt(currentTime)}</span>
-        <div className="flex-1 relative h-1.5 rounded-full bg-surface1 overflow-hidden group cursor-pointer" onClick={e => {
-          const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect()
-          const pct = (e.clientX - rect.left) / rect.width
-          onSeek(pct * duration)
-        }}>
+        <div className="flex-1 relative h-1.5 rounded-full bg-surface1 overflow-hidden group cursor-pointer">
           <div className="absolute inset-y-0 left-0 bg-green transition-all" style={{ width: `${progressPct}%` }} />
           <input
             type="range" min={0} max={duration || 100} step={0.1} value={currentTime}
-            onChange={e => onSeek(parseFloat(e.target.value))}
+            onChange={e => onSeek(Number.parseFloat(e.target.value))}
             className="absolute inset-0 w-full opacity-0 cursor-pointer"
           />
         </div>

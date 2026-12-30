@@ -2,6 +2,7 @@
 
 All HTTP is mocked via httpx.MockTransport — no network, no API keys needed.
 """
+from urllib.parse import urlparse
 import json
 
 import httpx
@@ -175,7 +176,7 @@ def test_openai_missing_key_mentions_env_var():
 
 def test_openai_429_fails_over_to_openrouter(cfg):
     def handler(req, body, n):
-        if "api.openai.com" in str(req.url):
+        if req.url.host == "api.openai.com":
             return httpx.Response(429, json={"error": {"message": "rate limited"}})
         return _ok("via-openrouter")
 
@@ -183,7 +184,7 @@ def test_openai_429_fails_over_to_openrouter(cfg):
     resp = client.chat([{"role": "user", "content": "hi"}], tools=[])
     content, _ = client.extract_response(resp)
     assert content == "via-openrouter"
-    assert len([c for c in calls if "api.openai.com" in c["url"]]) == 1
+    assert len([c for c in calls if urlparse(c["url"]).hostname == "api.openai.com"]) == 1
     assert client.last_provider == "openrouter"
     assert any("openai" in f for f in client.last_fallbacks)
 

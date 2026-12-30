@@ -230,15 +230,19 @@ def maybe_send_digests(now: datetime | None = None) -> list[str]:
         if last_try and now - datetime.fromisoformat(last_try) < RETRY_AFTER:
             continue
         entry["last_attempt"] = now.isoformat()
+        # record the send BEFORE sending: a timeout after Gmail accepted must not resend (at most once a day)
+        entry["sent_date"] = today
+        state[kind] = entry
+        _save_state(state)
         try:
             res = send_digest(kind, now, cfg["to"])
             if res.get("sent"):
-                entry["sent_date"] = today
                 sent.append(kind)
             else:
+                entry.pop("sent_date", None)  # nothing went out (not connected / no recipient): retry later
                 logger.info("planner digest %s skipped: %s", kind, res.get("reason"))
         except Exception as e:
-            logger.warning("planner digest %s failed: %s", kind, e)
+            logger.warning("planner digest %s failed (not retried today, it may have been delivered): %s", kind, e)
         state[kind] = entry
         _save_state(state)
     return sent

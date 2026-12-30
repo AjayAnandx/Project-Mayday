@@ -222,27 +222,34 @@ class SignalBus:
             return {}
         now = now or datetime.now(timezone.utc)
         cutoff = (now - timedelta(days=_cfg()["retention_days"])).isoformat()
-        rows = store._rows("SELECT ts, kind, value FROM signals WHERE ts < ?", (cutoff,))
-        agg: dict[tuple, dict] = defaultdict(lambda: {"n": 0, "sums": defaultdict(float)})
-        for r in rows:
-            a = agg[(r["ts"][:13], r["kind"])]
-            a["n"] += 1
-            for k, v in json.loads(r["value"] or "{}").items():
-                if isinstance(v, (int, float)) and not isinstance(v, bool):
-                    a["sums"][k] += v
-                elif isinstance(v, dict):
-                    for k2, v2 in v.items():
-                        if isinstance(v2, (int, float)):
-                            a["sums"][f"{k}.{k2}"] += v2
+        # one transaction: rows are counted into stats and deleted together, or not at all
         with store._lock:
-            for (hour, kind), a in agg.items():
-                old = store._rows("SELECT n, sums FROM signal_stats WHERE hour=? AND kind=?", (hour, kind))
-                sums = defaultdict(float, json.loads(old[0]["sums"]) if old else {})
-                for k, v in a["sums"].items():
-                    sums[k] += v
-                store._conn.execute("INSERT OR REPLACE INTO signal_stats(hour, kind, n, sums) VALUES (?,?,?,?)",
-                                    (hour, kind, (old[0]["n"] if old else 0) + a["n"], json.dumps(sums)))
-            deleted = store._conn.execute("DELETE FROM signals WHERE ts < ?", (cutoff,)).rowcount
+            store._conn.execute("BEGIN IMMEDIATE")  # connection is autocommit (isolation_level=None)
+            try:
+                rows = store._rows("SELECT ts, kind, value FROM signals WHERE ts < ?", (cutoff,))
+                agg: dict[tuple, dict] = defaultdict(lambda: {"n": 0, "sums": defaultdict(float)})
+                for r in rows:
+                    a = agg[(r["ts"][:13], r["kind"])]
+                    a["n"] += 1
+                    for k, v in json.loads(r["value"] or "{}").items():
+                        if isinstance(v, (int, float)) and not isinstance(v, bool):
+                            a["sums"][k] += v
+                        elif isinstance(v, dict):
+                            for k2, v2 in v.items():
+                                if isinstance(v2, (int, float)):
+                                    a["sums"][f"{k}.{k2}"] += v2
+                for (hour, kind), a in agg.items():
+                    old = store._rows("SELECT n, sums FROM signal_stats WHERE hour=? AND kind=?", (hour, kind))
+                    sums = defaultdict(float, json.loads(old[0]["sums"]) if old else {})
+                    for k, v in a["sums"].items():
+                        sums[k] += v
+                    store._conn.execute("INSERT OR REPLACE INTO signal_stats(hour, kind, n, sums) VALUES (?,?,?,?)",
+                                        (hour, kind, (old[0]["n"] if old else 0) + a["n"], json.dumps(sums)))
+                deleted = store._conn.execute("DELETE FROM signals WHERE ts < ?", (cutoff,)).rowcount
+                store._conn.execute("COMMIT")
+            except BaseException:
+                store._conn.execute("ROLLBACK")
+                raise
         return {"rolled_up": len(rows), "deleted": deleted or 0, "hours": len(agg)}
 
 

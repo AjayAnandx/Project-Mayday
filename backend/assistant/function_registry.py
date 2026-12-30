@@ -939,6 +939,7 @@ LOCAL_TOOL_DEFINITIONS = [
                 "properties": {
                     "path": {"type": "string", "description": "Path to the file"},
                     "content": {"type": "string", "description": "Content to append"},
+                    "confirm": {"type": "string", "description": "Approval token from a previous needs_confirmation result. Only pass it after the user said yes."},
                 },
                 "required": ["path", "content"],
             },
@@ -1703,6 +1704,7 @@ LOCAL_TOOL_DEFINITIONS = [
                 "properties": {
                     "project_name": {"type": "string", "description": "Project name"},
                     "path": {"type": "string", "description": "File or directory path in the project to delete"},
+                    "confirm": {"type": "string", "description": "Approval token from a previous needs_confirmation result. Only pass it after the user said yes."},
                 },
                 "required": ["project_name", "path"],
             },

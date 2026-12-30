@@ -15,7 +15,7 @@ const KIND_LABEL: Record<string, string> = {
 
 function when(s: string) {
   const d = new Date(s.length <= 10 ? `${s}T00:00` : s)
-  return isNaN(d.getTime()) ? s : d.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: s.length > 10 ? '2-digit' : undefined, minute: s.length > 10 ? '2-digit' : undefined })
+  return Number.isNaN(d.getTime()) ? s : d.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: s.length > 10 ? '2-digit' : undefined, minute: s.length > 10 ? '2-digit' : undefined })
 }
 
 function Section({ title, items }: { title: string; items: string[] }) {
@@ -87,7 +87,7 @@ export function PrepAndFriction() {
       setPacks(p.packs ?? []); setFr(f.frictions ?? [])
     } catch { /* shown as empty */ }
   }, [])
-  useEffect(() => { load() }, [load])
+  useEffect(() => { void load() }, [load])
   if (!packs.length && !fr.length) return null
   return (
     <>

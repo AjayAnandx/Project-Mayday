@@ -29,7 +29,7 @@ except Exception as exc:  # pragma: no cover - environment dependent
     logger.warning("dspy not available: %s", exc)
 
 # Basic PII gate (used before any artifact is saved or served).
-_EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
+_EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9.-]{1,253}\.[a-zA-Z]{2,63}")
 _PHONE_RE = re.compile(r"(?:\+?\d[\d\s().-]{7,}\d)")
 
 

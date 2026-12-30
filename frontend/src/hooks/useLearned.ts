@@ -47,7 +47,7 @@ export function useLearned() {
     }
   }, [filter])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => { void load() }, [load])
 
   const act = useCallback(async (item: LearnedItem, action: 'confirm' | 'reject') => {
     const res = await fetch(`/api/brain/learned/${item.kind}/${item.id}/${action}`, { method: 'POST' })

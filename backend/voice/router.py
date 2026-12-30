@@ -35,6 +35,7 @@ class TtsRequest(BaseModel):
     text: str
 
 logger = logging.getLogger(__name__)
+_bg_tasks: set = set()  # strong refs so fire-and-forget tasks aren't GC'd
 
 router = APIRouter(prefix="/api/voice", tags=["voice"])
 
@@ -88,8 +89,8 @@ async def voice_tts(body: TtsRequest):
         audio_bytes = await synthesize(text, api_key, voice)
         return Response(content=audio_bytes, media_type="audio/mpeg")
     except Exception as e:
-        logger.error(f"TTS error: {e}")
-        return Response(status_code=500, content=f"TTS failed: {e}")
+        logger.exception("TTS error")
+        return Response(status_code=500, content="TTS failed")
 
 
 # ---- OpenAI Realtime — interactive voice agent (Hybrid Stage 1: WS relay) ----
@@ -127,8 +128,8 @@ async def realtime_mint_session():
             "voice": st["voice"],
         }
     except Exception as e:
-        logger.error(f"Realtime session mint failed: {e}")
-        return Response(status_code=502, content=f"Realtime mint failed: {e}")
+        logger.exception("Realtime session mint failed")
+        return Response(status_code=502, content="Realtime mint failed")
 
 
 def _realtime_headers(api_key: str) -> dict:
@@ -234,7 +235,7 @@ async def _run_worker_and_announce(oai_ws, notify_ws, worker_ctx, tool_name: str
             f"'{tool_name}' (job {job_id or 'unknown'}) was just cancelled because "
             "the user said stop. Briefly confirm in one short sentence that it "
             "is stopped and nothing further will run.")
-        return
+        raise
     except Exception as e:
         logger.exception("Realtime worker task failed for %s", tool_name)
         summary = f"Sorry — the background job for {tool_name} failed ({e})."
@@ -745,9 +746,11 @@ async def realtime_voice(ws: WebSocket):
         missed = take_pending()
         if missed:
             names = "; ".join(m["title"] for m in missed[-3:])
-            asyncio.create_task(_announce_when_quiet(oai_ws, state, (
+            t = asyncio.create_task(_announce_when_quiet(oai_ws, state, (
                 "[System notice, not the user] While the user was away this research finished: " + names +
                 ". Greet them and offer the summary in one sentence; if they say yes call research_status.")))
+            _bg_tasks.add(t)
+            t.add_done_callback(_bg_tasks.discard)
     except Exception as e:
         logger.debug("pending research check failed: %s", e)
 
@@ -871,8 +874,8 @@ async def realtime_webrtc_calls(request: Request):
                 call_id = ""
         return {"sdp": resp.text, "call_id": call_id, "model": st["model"]}
     except Exception as e:
-        logger.error(f"Realtime /calls failed: {e}")
-        return Response(status_code=502, content=f"Realtime calls failed: {e}")
+        logger.exception("Realtime /calls failed")
+        return Response(status_code=502, content="Realtime calls failed")
 
 
 @realtime_router.websocket("/sideband")
@@ -901,7 +904,7 @@ async def realtime_sideband(ws: WebSocket):
     except Exception as e:
         logger.error(f"Realtime sideband connect failed for {call_id}: {e}")
         try:
-            await ws.send_json({"type": "error", "message": f"Sideband failed: {e}"})
+            await ws.send_json({"type": "error", "message": "Sideband failed"})
             await ws.close()
         except Exception:
             pass

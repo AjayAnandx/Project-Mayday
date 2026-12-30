@@ -1,4 +1,5 @@
 """TelegramSender — maps engine events to Telegram Bot API calls."""
+import asyncio
 import json
 import logging
 import re
@@ -33,10 +34,13 @@ _MD_V2_ESCAPE_RE = re.compile(r"([_*\[\]()~`>#+\-=|{}.!\\])")
 def escape_markdown_v2(text: str) -> str:
     return _MD_V2_ESCAPE_RE.sub(r"\\\1", text)
 
-def escape_markdown(text: str) -> str:
-    """Light escape for Markdown (not V2) — only _ * ` [ """
-    # Use MarkdownV2 escaping for safety; Markdown is more forgiving.
-    return escape_markdown_v2(text)
+
+def _is_parse_error(e: Exception) -> bool:
+    try:
+        from telegram.error import BadRequest
+    except ImportError:
+        return False
+    return isinstance(e, BadRequest) and "parse" in str(e).lower()
 
 
 # ── Splitter — preserve code blocks ─────────────────────────────────
@@ -290,7 +294,7 @@ class TelegramSender:
             if local and local.exists():
                 caption = result_text[:900] if result_text else f"Screenshot: {name}"
                 try:
-                    await self.bot.send_photo(chat_id=self.chat_id, photo=open(local, "rb"), caption=caption[:1024])
+                    await self.bot.send_photo(chat_id=self.chat_id, photo=await asyncio.to_thread(Path(local).read_bytes), caption=caption[:1024])
                     return
                 except Exception as e:
                     logger.warning("send_photo failed for %s: %s", local, e)
@@ -301,7 +305,7 @@ class TelegramSender:
         chart_png = _chart_png_from_result(raw_text)
         if chart_png:
             try:
-                await self.bot.send_photo(chat_id=self.chat_id, photo=open(chart_png, "rb"),
+                await self.bot.send_photo(chat_id=self.chat_id, photo=await asyncio.to_thread(Path(chart_png).read_bytes),
                                           caption=f"📊 {result_text[:900] or name}"[:1024])
                 return
             except Exception as e:
@@ -349,7 +353,7 @@ class TelegramSender:
                     if send_path.stat().st_size > 50 * 1024 * 1024:
                         await self._send_text(f"⚠️ File too large for Telegram (50MB limit): {escape_markdown_v2(send_path.name)} ({send_path.stat().st_size // (1024*1024)} MB)")
                         continue
-                    await self.bot.send_document(chat_id=self.chat_id, document=open(send_path, "rb"), filename=send_path.name)
+                    await self.bot.send_document(chat_id=self.chat_id, document=await asyncio.to_thread(Path(send_path).read_bytes), filename=send_path.name)
                 except Exception as e:
                     logger.warning("send_document failed for %s: %s", fp, e)
                     await self._send_text(f"⚠️ Could not send file {escape_markdown_v2(fp.name)}: {escape_markdown_v2(str(e)[:400])}")
@@ -400,21 +404,15 @@ class TelegramSender:
             sent = False
             for pm in (parse_mode, None):
                 try:
-                    # escape only for MarkdownV2
-                    to_send = chunk if pm is None else chunk  # caller already escaped where needed
-                    # For plain chunks that already contain escaped markdown, sending as plain is fine.
-                    await self.bot.send_message(chat_id=self.chat_id, text=chunk[:4096] if pm is None else to_send[:4096], parse_mode=pm, disable_web_page_preview=True)
+                    # caller already escaped where needed; plain fallback sends the same text
+                    await self.bot.send_message(chat_id=self.chat_id, text=chunk[:4096], parse_mode=pm, disable_web_page_preview=True)
                     sent = True
                     break
                 except Exception as e:
-                    # If BadRequest due to markdown parsing, retry as plain
-                    msg = str(e).lower()
-                    if pm is not None and ("parsing" in msg or "markdown" in msg or "can't parse" in msg):
+                    # retry as plain only on an entity-parse BadRequest; a timeout may already have delivered
+                    if pm is not None and _is_parse_error(e):
                         continue
                     logger.warning("Telegram send_message failed (pm=%s): %s", pm, e)
-                    # retry as plain once
-                    if pm is not None:
-                        continue
                     break
             if not sent:
                 logger.warning("Telegram send_message fully failed for chunk %.80s", chunk)

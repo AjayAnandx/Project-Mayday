@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -61,11 +62,17 @@ def write_json(path: Path, data: dict, encrypt: bool) -> None:
         raw = MAGIC + base64.b64encode(_crypt(raw.encode("utf-8"), protect=True)).decode("ascii")
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(raw, encoding="utf-8")
+    tmp = p.with_name(p.name + ".tmp")
     try:
-        p.chmod(0o600)
-    except OSError:
-        pass
+        tmp.write_text(raw, encoding="utf-8")
+        try:
+            tmp.chmod(0o600)
+        except OSError:
+            pass
+        os.replace(tmp, p)  # atomic: a crash never leaves an empty or half-written token
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def is_encrypted(path: Path) -> bool:

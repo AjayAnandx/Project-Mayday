@@ -23,7 +23,7 @@ _LOCK = threading.Lock()
 _PENDING: dict[str, dict] = {}
 # No "confirm" here: phase approvals ask the user to "send confirm", which must not approve a file op.
 # The whole message must be the yes: "yes, and what's the weather?" answers something else.
-_YES = re.compile(r"^\s*(yes|yep|yeah|ok(ay)?|sure|go ahead|do it|approved?)\s*[.!]*\s*$", re.I)
+_YES = re.compile(r"^\s*(yes|yep|yeah|ok(ay)?|sure|go ahead|do it|approved?)[.!\s]*$", re.I)
 _CANCEL = re.compile(r"\b(cancel|no|stop|don'?t)\b", re.I)
 
 

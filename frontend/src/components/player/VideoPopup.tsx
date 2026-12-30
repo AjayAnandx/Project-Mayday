@@ -16,10 +16,10 @@ export function VideoPopup({ track, isOpen, onClose, onOpenYouTube, onPopout }: 
   const embedUrl = `https://www.youtube.com/embed/${track.video_id}?autoplay=0&rel=0`
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md" onClick={onClose} /* NOSONAR: backdrop click-to-dismiss; the X button is the keyboard path */>
       <div
         className="relative w-full max-w-[640px] bg-black border border-green/20 rounded-2xl overflow-hidden shadow-2xl"
-        onClick={e => e.stopPropagation()}
+        onClick={e => e.stopPropagation()} // NOSONAR: only stops backdrop dismissal, not an interaction
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-surface0/80">
           <div className="min-w-0 flex-1">

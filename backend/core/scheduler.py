@@ -14,12 +14,18 @@ def _utcnow():
     return datetime.now(timezone.utc)
 
 
+def _is_not_found(e: Exception) -> bool:
+    status = getattr(getattr(e, "resp", None), "status", None)  # googleapiclient HttpError
+    return str(status) == "404" or "404" in str(e)
+
+
 def _today_str():
     return _utcnow().strftime("%Y-%m-%d")
 
 
 REMINDERS_PATH = Path(__file__).resolve().parent.parent.parent / "reminders.json"  # legacy; migrated into the planner
 BROADCAST_KEEP = 200  # notifications kept for multi-client polling
+RECENT_ON_OPEN_S = 600  # a newly opened tab (since=-1) still gets notifications fired this recently
 
 
 def _hhmm(value: str | None) -> str:
@@ -87,7 +93,7 @@ class Scheduler:
         self._queue_loop: asyncio.AbstractEventLoop | None = None  # set by the /ws reader
         self._lock = threading.Lock()
         self._fired_notifications: list[dict] = []   # legacy drain-on-read buffer
-        self._broadcast: list[tuple[int, dict]] = []  # (seq, notification) for multi-client reads
+        self._broadcast: list[tuple[int, dict, float]] = []  # (seq, notification, fired_at) for multi-client reads
         self._seq = 0
         self._last_poll: float | None = None          # monotonic time of the last UI poll (see ui_reachable)
 
@@ -152,8 +158,12 @@ class Scheduler:
         """
         with self._lock:
             if since is None or since < 0:
-                return {"seq": self._seq, "items": []}
-            return {"seq": self._seq, "items": [n for s, n in self._broadcast if s > since]}
+                # a tab opened just after a reminder fired still sees it (recent items only, no old history)
+                cutoff = time.time() - RECENT_ON_OPEN_S
+                return {"seq": self._seq, "items": [n for s, n, t in self._broadcast if t >= cutoff]}
+            if since > self._seq:
+                since = 0  # the server restarted (seq reset): the client's cursor is from before; send all buffered
+            return {"seq": self._seq, "items": [n for s, n, _t in self._broadcast if s > since]}
 
     def note_poll(self) -> float | None:
         """A UI asked for notifications. Returns seconds since the previous poll (None = first ever)."""
@@ -173,7 +183,7 @@ class Scheduler:
         """Single delivery path: broadcast log (multi-tab UI) + legacy drain buffer + WS queue."""
         with self._lock:
             self._seq += 1
-            self._broadcast.append((self._seq, n))
+            self._broadcast.append((self._seq, n, time.time()))
             del self._broadcast[:-BROADCAST_KEEP]
             self._fired_notifications.append(n)
             del self._fired_notifications[:-BROADCAST_KEEP]  # the UI polls _broadcast; this list may never be drained
@@ -308,11 +318,14 @@ class Scheduler:
             except Exception as e:
                 if "404" not in str(e):
                     raise
-                # historyId expired — fallback to unread scan
+                # historyId expired — fallback to unread scan, then resume incremental sync from now
+                prof = get_profile(account)
                 data = list_messages(query="is:unread", max_results=20, account=account)
                 for m in data.get("messages", []) or []:
                     self._notify_gmail_message(account, m["id"],
                                                lambda mid: get_message(mid, fmt="metadata", account=account))
+                if prof.get("historyId"):
+                    gmail_store.set_history_id(account, str(prof["historyId"]))
                 return
             all_ok = True
             for rec in hist.get("history", []) or []:
@@ -357,6 +370,8 @@ class Scheduler:
         try:
             meta = fetch(message_id)
         except Exception as e:
+            if _is_not_found(e):
+                return True  # deleted since history listed it: done, must not pin the cursor forever
             logger.warning("Gmail metadata fetch failed for %s: %s", message_id, e)
             return False
         if len(self._seen_gmail) > 5000:   # in-memory only; old ids no longer come back from history
@@ -366,7 +381,10 @@ class Scheduler:
                 for h in ((meta.get("payload", {}) or {}).get("headers", []) or [])}
         frm, subject = hdrs.get("From", "?"), hdrs.get("Subject", "(no subject)")
         tid = meta.get("threadId", "")
-        if "SENT" in (meta.get("labelIds") or []):
+        labels = set(meta.get("labelIds") or [])
+        if "DRAFT" in labels and "SENT" not in labels:
+            return True  # unsent draft: not inbound mail, and not a reply yet
+        if "SENT" in labels:
             # the user's own sent mail: no "New Email" alert, no urgency signal; it only updates thread state
             try:
                 from backend.brain.watch import on_email

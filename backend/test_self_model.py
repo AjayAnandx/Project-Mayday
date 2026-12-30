@@ -292,3 +292,252 @@ def test_redact_source():
     ev.record("action", "other", "actions:a10")
     assert ev.redact_source("actions:a1") == 1
     assert {r["source"]: r["summary"] for r in ev.list_events(kind="action")}["actions:a1"] == "[redacted]"
+
+
+# Levels 5-7
+def _weak(tool="gmail_send"):
+    from backend.brain.selfmodel import metrics
+    _calls(tool, 5, 7)
+    metrics.refresh_strengths()
+
+
+def test_growth_proposes_and_briefs():
+    from backend.brain.selfmodel import growth
+    _weak()
+    cs = growth.candidates()
+    assert cs and cs[0]["type"] == "self_improvement" and "gmail_send" in cs[0]["text"]
+    brief = growth.fix_brief("gmail_send")
+    assert "failing pytest" in brief and "backend/brain/selfmodel/" in brief and "do not merge" in brief
+    assert "no recorded failures" in growth.fix_brief("never_called")
+
+
+def test_model_change_rebaselines():
+    from backend.brain.selfmodel import capabilities, metrics
+    _weak()
+    assert metrics.reliability("gmail_send")["calls"] == 12
+    capabilities.snapshot(manifest=M1)
+    capabilities.snapshot(manifest=M2)  # chat model m1 -> m2
+    assert metrics.reliability("gmail_send")["calls"] == 0
+
+
+def test_bundle_roundtrip_and_tamper():
+    from backend.brain.selfmodel import continuity
+    _calls("x", 2, 0)
+    blob = continuity.export_bundle("correct horse")
+    with pytest.raises(ValueError):
+        continuity.import_bundle(blob, "wrong pass!")
+    with pytest.raises(ValueError):
+        continuity.import_bundle(blob[:-3] + b"AAA", "correct horse")
+    assert continuity.import_bundle(blob, "correct horse")["self_events"] == 0  # already present: no duplicates
+    with pytest.raises(ValueError):
+        continuity.export_bundle("short")
+
+
+def test_agent_card():
+    from backend.brain.selfmodel import capabilities, continuity
+    capabilities.snapshot(manifest=M1)
+    card = continuity.agent_card()
+    assert card["name"] == "Mayday" and card["skills"][0]["id"] == "a"
+
+
+def test_autonomy_revoke_gates_tool():
+    from backend.brain.selfmodel import capabilities, metrics, relational
+    capabilities.snapshot(manifest=M1)
+    _calls("a", 30, 0)
+    assert {r["group"]: r["level"] for r in relational.autonomy()}["g"] == "earned"
+    assert metrics.needs_confirmation("a", {}) is None
+    relational.set_revoked("g", True)
+    assert relational.autonomy()[0]["level"] == "revoked"
+    import json as _j
+    from backend.core import file_confirm
+    held = _j.loads(metrics.needs_confirmation("a", {"x": 1}))
+    assert held["status"] == "needs_confirmation" and "revoked" in held["message"]
+    assert metrics.needs_confirmation("a", {"x": 1, "self_confirmed": True})  # the model can't wave it through
+    assert metrics.needs_confirmation("a", {"x": 1, "self_confirm": held["pending_id"]})  # id alone is not approval
+    held = _j.loads(metrics.needs_confirmation("a", {"x": 1}))
+    code = held["ui"] and file_confirm._PENDING[held["pending_id"]]["code"]
+    file_confirm.note_user_message(f"Yes, confirm file op {held['pending_id']} #{code}")
+    assert metrics.needs_confirmation("a", {"x": 2, "self_confirm": held["pending_id"]})  # other args: held
+    assert metrics.needs_confirmation("a", {"x": 1, "self_confirm": held["pending_id"]}) is None
+    relational.set_revoked("g", False)
+    assert metrics.needs_confirmation("a", {}) is None
+
+
+def test_state_of_us_keeps_only_cited_lines():
+    from backend.brain.selfmodel import relational
+    from backend.brain.selfmodel import events as ev
+    ev.record("milestone", "Shipped the planner", "m:1", ts="2026-03-01T00:00:00+00:00")
+    eid = "e" + str(ev.list_events(kind="milestone")[0]["id"])
+    llm = FakeLLM({"did": [{"text": "I shipped the planner on 2026-03-01.", "evidence": [eid]},
+                           {"text": "I made up a thing.", "evidence": ["nope"]}]})
+    out = relational.state_of_us(2026, llm)
+    assert [i["text"] for i in out["sections"]["did"]] == ["I shipped the planner on 2026-03-01."]
+    assert "feelings" in llm.prompts[0]
+    assert relational.maybe_yearly(datetime(2027, 1, 5, tzinfo=timezone.utc), llm) is False  # already written
+
+
+def test_import_into_other_instance(tmp_path, monkeypatch):
+    import backend.memory.knowledge_graph as kgmod
+    from backend.brain.selfmodel import capabilities, continuity, relational
+    from backend.brain.selfmodel import events as ev
+    capabilities.snapshot(manifest=M1)
+    ev.record("milestone", "source instance", "m:src")
+    relational.set_revoked("g", True)
+    blob = continuity.export_bundle("correct horse")
+    monkeypatch.setattr(kgmod, "_graph", None)  # a second, fresh brain.db
+    base = kgmod.load_config()
+    monkeypatch.setattr(kgmod, "load_config", lambda: {**base, "memory": {**base["memory"], "backend": "sqlite",
+                                                                          "db_path": str(tmp_path / "other.db")}})
+    capabilities.snapshot(manifest=M2)
+    ev.record("milestone", "target instance", "m:dst")
+    with pytest.raises(ValueError, match="replace"):
+        continuity.import_bundle(blob, "correct horse")
+    continuity.import_bundle(blob, "correct horse", replace=True)
+    assert [e["summary"] for e in ev.list_events(kind="milestone")] == ["source instance"]
+    assert relational.revoked() == ["g"]
+
+
+def test_revoked_gate_in_chat_log_and_validation():
+    from backend.brain.selfmodel import capabilities, relational, tools
+    capabilities.snapshot(manifest=M1)
+    with pytest.raises(ValueError):
+        relational.set_revoked("nope", True)
+    assert "unknown tool group" in tools.my_autonomy("nope", True)
+    tools.my_autonomy("g", True)
+    tools.my_autonomy("g", False)  # chat cannot give it back
+    assert relational.revoked() == ["g"]
+
+
+def test_struggle_brief_and_submit():
+    from backend.brain.selfmodel import SUBJECT, _store, growth
+    _store().add_fact(subject_id=SUBJECT, predicate="struggling", object="Recurrence queries fail.",
+                      confidence=0.6, quote="e1", source_ref="self_reflect:x")
+    brief = growth.fix_brief("Recurrence queries fail.")
+    assert "weekly self-review" in brief and "do not merge" in brief
+    c = growth.candidates()[0]
+    assert c["chat_prompt"].endswith("Recurrence queries fail.") and c["dedupe"] == "Recurrence queries fail."
+    from backend.brain.proactive import submit
+    d = submit(c)
+    print("self_improvement decision:", d)
+    assert d["decision"]
+
+
+def test_prompt_rule_lifecycle_and_rollback():
+    from datetime import timedelta
+    from backend.brain.selfmodel import SUBJECT, _store, block, tuning
+    from backend.brain.selfmodel import events as ev
+    _store().add_fact(subject_id=SUBJECT, predicate="struggling", object="I misread recurrence.",
+                      confidence=0.6, quote="e1", source_ref="x")
+    r = tuning.propose(FakeLLM({"rule": "Restate the recurrence before saving it."}))
+    assert r["status"] == "pending" and tuning.propose(FakeLLM({"rule": "x"})) is None  # one pending at a time
+    assert "Restate" not in block.for_context("hello")
+    now = datetime.now(timezone.utc)
+    for i in range(10):  # 100% before activation
+        ev.record("tool_call", "c", f"b{i}", tool="t", ok=True, ts=(now - timedelta(days=2)).isoformat())
+    tuning.decide(r["id"], True)
+    assert tuning.decide(r["id"], True)["status"] == "active"  # double click keeps it
+    assert "Restate the recurrence" in block.for_context("hello")
+    for i in range(10):  # 50% during the trial
+        ev.record("tool_call", "c", f"a{i}", tool="t", ok=i < 5, ts=(now + timedelta(days=1)).isoformat())
+    assert tuning.check_rollbacks(now + timedelta(days=8)) == [r["id"]]
+    assert tuning.rules()[0]["status"] == "rolled_back" and "Restate" not in block.for_context("hello")
+
+
+def test_model_compare_after_a_week():
+    from datetime import timedelta
+    from backend.brain.selfmodel import capabilities, continuity
+    from backend.brain.selfmodel import events as ev
+    _calls("t", 10, 0)
+    capabilities.snapshot(manifest=M1)
+    capabilities.snapshot(manifest=M2)
+    now = datetime.now(timezone.utc)
+    assert continuity.compare_models(now) is None  # too early
+    for i in range(10):
+        ev.record("tool_call", "c", f"n{i}", tool="t", ok=i < 8, ts=(now + timedelta(days=1)).isoformat())
+    text = continuity.compare_models(now + timedelta(days=8))
+    assert "t 100%→80%" in text and continuity.compare_models(now + timedelta(days=9)) is None
+
+
+def test_run_fix_in_worktree(tmp_path, monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+    from backend.brain.selfmodel import growth
+    import backend.core.project_runner as pr
+    repo = tmp_path / "repo"; repo.mkdir()
+    for c in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"]):
+        subprocess.run(["git", "-C", str(repo), *c], check=True)
+    (repo / "a.py").write_text("x = 1\n"); subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "init"], check=True)
+    monkeypatch.setattr(pr, "PROJECTS_DIR", tmp_path / "projects")
+    _calls("gmail_send", 2, 3)
+
+    def good(d, prompt): (d / "a.py").write_text("x = 2\n"); return SimpleNamespace(ok=True, error="", cost_usd=0.1)
+    run = growth.run_fix("gmail_send", repo=repo, worker=good, checks=("python -c 1",))
+    assert run["status"] == "ready_for_review" and run["files"] == ["a.py"]
+    assert subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout \
+        != subprocess.run(["git", "-C", str(repo), "rev-parse", run["branch"]], capture_output=True, text=True).stdout
+    assert (repo / "a.py").read_text() == "x = 1\n"  # main checkout untouched
+
+    def evil(d, prompt):
+        (d / "backend/brain_eval").mkdir(parents=True); (d / "backend/brain_eval/x.py").write_text("")
+        return SimpleNamespace(ok=True, error="")
+    monkeypatch.setattr(growth, "_slug", lambda t: "evil")
+    assert growth.run_fix("gmail_send", repo=repo, worker=evil, checks=())["status"] == "rejected"
+
+
+def test_grant_earned_autonomy_and_revoke_withdraws():
+    from backend.brain.proactive import preauthorized
+    from backend.brain.selfmodel import capabilities, relational
+    m = {**M1, "tools": [{"name": "plan_add", "group": "todo", "description": ""}]}
+    capabilities.snapshot(manifest=m)
+    with pytest.raises(ValueError):
+        relational.grant("todo")  # not earned yet
+    _calls("plan_add", 30, 0)
+    row = {r["group"]: r for r in relational.autonomy()}["todo"]
+    assert row["grantable"] and not row["granted"] and relational.earned_offers()
+    assert "planner_create_task" in relational.grant("todo")
+    assert "planner_create_task" in preauthorized() and relational.earned_offers() == []
+    relational.set_revoked("todo", True)
+    assert "planner_create_task" not in preauthorized()
+
+
+def test_model_level_self_qa_and_compare():
+    from datetime import timedelta
+    from backend.brain.selfmodel import capabilities, continuity
+    from backend.brain.selfmodel import events as ev
+    _calls("t", 10, 0)
+    capabilities.snapshot(manifest=M1)
+
+    class Echo:  # answers by repeating the records: knows everything
+        def chat(self, messages, **kw): return {"content": messages[0]["content"]}
+        def extract_response(self, r): return r["content"], None
+
+    class Dumb(Echo):
+        def chat(self, messages, **kw): return {"content": "I don't know"}
+    assert continuity.measure_model(Echo())["accuracy"] == 1.0
+    capabilities.snapshot(manifest=M2)  # m1 -> m2
+    now = datetime.now(timezone.utc)
+    for i in range(10):
+        ev.record("tool_call", "c", f"n{i}", tool="t", ok=True, ts=(now + timedelta(days=1)).isoformat())
+    text = continuity.compare_models(now + timedelta(days=8), llm=Dumb())
+    assert "self-QA 100%→0%" in text
+    assert set(continuity.qa_scores()) == {"m1", "m2"}
+
+
+def test_channel_tag_and_remote_ingest_and_push():
+    from backend.brain.selfmodel import continuity
+    from backend.brain.selfmodel import events as ev
+    ev.record_tool_calls("c1", [{"function": {"name": "plan_add"}, "args": {}}], channel="telegram")
+    assert ev.list_events(kind="tool_call")[0]["summary"].endswith("(via telegram)")
+    with pytest.raises(ValueError):
+        continuity.ingest_remote("Bad Name!", [])
+    got = continuity.ingest_remote("laptop", [{"ts": "2026-12-01T00:00:00+00:00", "kind": "tool_call",
+                                               "summary": "I called x", "source": "tool:a:1", "tool": "x", "ok": 1},
+                                              {"ts": "x", "kind": "evil_kind", "source": "s"}])
+    assert got == 1
+    assert continuity.ingest_remote("laptop", [{"ts": "2026-12-01T00:00:00+00:00", "kind": "tool_call",
+                                                "summary": "dup", "source": "tool:a:1"}]) == 0
+    sent = []
+    assert continuity.push_to_peer("http://main", "laptop", post=lambda b: sent.append(b) or {"stored": 1}) == 1
+    assert len(sent[0]["events"]) == 1 and not any(e["source"].startswith("inst:") for e in sent[0]["events"])
+    assert continuity.push_to_peer("http://main", "laptop", post=lambda b: {"stored": 9}) == 0  # cursor moved

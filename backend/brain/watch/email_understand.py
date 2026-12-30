@@ -70,7 +70,7 @@ def _headers(msg: dict) -> dict:
 
 def sender_name(frm: str) -> str:
     """"Priya Rao <priya@x.com>" -> "Priya Rao"; a bare address gives its local part. Addresses are never kept."""
-    m = re.match(r'\s*"?([^"<]+?)"?\s*<', frm or "")
+    m = re.match(r'\s*"?([^"<]{1,200})"?\s*<', frm or "")
     name = m.group(1).strip() if m else (frm or "").split("@")[0].strip(" <>")
     return name[:60] or "Someone"
 
@@ -166,7 +166,7 @@ def _first_when(text: str, pattern: re.Pattern, now: datetime) -> tuple[str | No
 
 
 def _clean_subject(subject: str) -> str:
-    s = re.sub(r"^(?:\s*(?:re|fwd?|fw)\s*:\s*)+", "", subject or "", flags=re.I).strip()
+    s = re.sub(r"^(?:\s*(?:re|fwd?)\s*:\s*)+", "", subject or "", flags=re.I).strip()
     return s[:120] or "(no subject)"
 
 

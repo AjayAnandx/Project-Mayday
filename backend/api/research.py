@@ -353,6 +353,8 @@ def get_run(topic: str, run_id: str):
 def get_run_report(topic: str, run_id: str):
     from pathlib import Path
     record = _record_or_404(topic)
+    if not any(r.get("id") == run_id for r in record.get("runs", [])):  # run_id goes into a path
+        raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found")
     path = get_research_store().get_reports_dir(record) / f"run-{run_id}.md"
     if not path.exists():
         raise HTTPException(status_code=404, detail="Report not written yet")

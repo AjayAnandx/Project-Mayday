@@ -38,7 +38,7 @@ _QUOTED_LINE = re.compile(r"^\s*>.*$", re.M)
 _SIG = re.compile(r"^(?:--\s*$|Sent from my \w+|Get Outlook for \w+|Sent from (?:Mail|Yahoo Mail|Outlook)\b)", re.I | re.M)
 _DISCLAIMER = re.compile(r"^\s*(?:CONFIDENTIALITY|DISCLAIMER|This (?:e-?mail|message)(?: and any attachments?)? "
                          r"(?:is|are|may (?:be|contain)) (?:confidential|intended))", re.I | re.M)
-_FORWARD = re.compile(r"-+\s*Forwarded message\s*-+|Begin forwarded message:", re.I)
+_FORWARD = re.compile(r"-\s*Forwarded message\s*-|Begin forwarded message:", re.I)
 _URL = re.compile(r"https?://[^\s<>\"')\]]+", re.I)
 
 

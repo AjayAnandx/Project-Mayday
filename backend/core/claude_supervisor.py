@@ -80,9 +80,25 @@ def reset_after_restart(projects_dir: Path) -> int:
             for t in st.get("tasks", []):
                 if t.get("status") == "in_progress":
                     t["status"] = "pending"
+            # leave the repo on the base branch, leftovers kept as WIP on the task branch
+            if ccf._git(d, "rev-parse", "--abbrev-ref", "HEAD").startswith("mayday/task-"):
+                ccf.commit(d, "WIP (interrupted by restart)")
+                ccf._git(d, "checkout", "-q", _base_branch(d, st))
             save_state(d, st)
             n += 1
     return n
+
+
+def _base_branch(d: Path, st: dict) -> str:
+    """Branch tasks merge into. Old states lack base_branch: use HEAD, but never a task branch."""
+    if st.get("base_branch"):
+        return st["base_branch"]
+    head = ccf._git(d, "rev-parse", "--abbrev-ref", "HEAD") or "main"
+    if head.startswith("mayday/task-"):
+        for b in ("main", "master"):
+            if ccf._git_ok(d, "rev-parse", "--verify", "-q", f"refs/heads/{b}"):
+                return b
+    return head
 
 
 # ── LLM helpers ──────────────────────────────────────────────────────────────
@@ -97,7 +113,7 @@ def llm_json(system: str, user: str) -> dict:
 
 
 def parse_json(text: str) -> dict:
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip()).strip()
+    text = re.sub(r"^```(?:json)?", "", text.strip()).removesuffix("```").strip()
     m = re.search(r"\{.*\}", text, re.S)
     data = json.loads(m.group(0) if m else text)
     if not isinstance(data, dict):
@@ -171,7 +187,8 @@ def plan_project(proj: dict, d: Path, vision: str, prefs: str = "", planner=make
     ccf.commit(d, "mayday: spec and rules")
     st = {"project_id": proj.get("id"), "name": proj["name"], "vision": vision, "state": "awaiting_approval",
           "tasks": [_new_task(i + 1, t) for i, t in enumerate(plan["tasks"])],
-          "cost": 0.0, "extra_round_used": False, "report": "", "log": []}
+          "cost": 0.0, "extra_round_used": False, "report": "", "log": [],
+          "base_branch": ccf._git(d, "rev-parse", "--abbrev-ref", "HEAD") or "main"}
     _log(st, f"Planned {len(st['tasks'])} tasks; waiting for approval.")
     _mirror_new_tasks(st)
     save_state(d, st)
@@ -253,6 +270,7 @@ def add_feedback(d: Path, text: str, planner=make_plan) -> dict:
     vision = (f"{st['vision']}\n\nAlready built: {', '.join(done) or 'nothing yet'}.\n"
               f"User feedback to address now (plan ONLY the new work for this): {text}")
     new = planner(st["name"], vision, "")["tasks"][:6]
+    st = load_state(d) or st  # the build loop may have saved progress during the slow planner call
     start_n = len(st["tasks"])
     st["tasks"] += [_new_task(start_n + i + 1, t) for i, t in enumerate(new)]
     if st["state"] in ("done", "stopped", "blocked"):
@@ -301,7 +319,7 @@ def _loop_safe(d: Path):
 
 def _run_tasks(d: Path):
     budget = settings()["max_cost_usd_project"]
-    main = ccf._git(d, "rev-parse", "--abbrev-ref", "HEAD") or "main"
+    main = _base_branch(d, load_state(d))
     while True:
         st = load_state(d)
         todo = [t for t in st["tasks"] if t["status"] in ("pending", "in_progress")]
@@ -339,8 +357,10 @@ def _run_tasks(d: Path):
 
         if r.passed:
             ccf.commit(d, f"task {t['n']}: {t['title']}")
-            ccf._git(d, "checkout", "-q", main)
-            ccf._git(d, "merge", "-q", "--ff-only", branch)
+            if not (ccf._git_ok(d, "checkout", "-q", main) and ccf._git_ok(d, "merge", "-q", "--ff-only", branch)):
+                ccf._git(d, "checkout", "-q", main)
+                _block(d, st, t, f"task passed but merging {branch} into {main} failed; the work is kept on {branch}")
+                return
             ccf._git(d, "branch", "-q", "-D", branch)
             t["status"] = "completed"
             _log(st, f"Task {t['n']} passed" + (f" (score {r.score:.0f}/10)" if r.score is not None else "")

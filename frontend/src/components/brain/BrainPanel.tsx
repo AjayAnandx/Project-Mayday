@@ -19,7 +19,7 @@ export function BrainPanel() {
   const handleSearch = useCallback((e: React.FormEvent) => {
     e.preventDefault()
     if (searchQuery.trim()) {
-      searchGraph(searchQuery.trim())
+      void searchGraph(searchQuery.trim())
     }
   }, [searchQuery, searchGraph])
 

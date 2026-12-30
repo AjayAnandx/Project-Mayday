@@ -81,7 +81,7 @@ export function DocumentPanel() {
             className="hidden"
             onChange={(e) => {
               const f = e.target.files?.[0]
-              if (f) handleUpload(f)
+              if (f) void handleUpload(f)
               e.target.value = ''
             }}
           />
@@ -129,6 +129,8 @@ export function DocumentPanel() {
               <div
                 className="flex-1 min-w-0 cursor-pointer"
                 onClick={() => setViewerDoc(doc)}
+                role="button" tabIndex={0}
+                onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setViewerDoc(doc) } }}
               >
                 <p className="text-sm font-medium text-text truncate">{doc.filename}</p>
                 <p className="text-xs text-overlay0">
@@ -143,7 +145,7 @@ export function DocumentPanel() {
                 <ExternalLink className="h-4 w-4" />
               </button>
               <button
-                onClick={(e) => { e.stopPropagation(); remove(doc.id) }}
+                onClick={(e) => { e.stopPropagation(); void remove(doc.id) }}
                 className="text-overlay0 hover:text-red p-1.5 rounded-lg hover:bg-red/10 transition-colors opacity-0 group-hover:opacity-100"
                 title="Delete"
               >
@@ -157,11 +159,13 @@ export function DocumentPanel() {
       <div
         className="shrink-0 mt-4 border-2 border-dashed border-white/10 rounded-xl p-4 text-center text-xs text-overlay0 hover:border-green/30 hover:text-green/70 transition-colors cursor-pointer"
         onClick={() => fileInputRef.current?.click()}
+        role="button" tabIndex={0}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInputRef.current?.click() } }}
         onDragOver={(e) => e.preventDefault()}
         onDrop={async (e) => {
           e.preventDefault()
           const file = e.dataTransfer.files[0]
-          if (file) handleUpload(file)
+          if (file) void handleUpload(file)
         }}
       >
         <Upload className="h-5 w-5 mx-auto mb-1" />

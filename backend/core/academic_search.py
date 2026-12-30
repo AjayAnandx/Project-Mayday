@@ -33,7 +33,7 @@ EXA_API_BASE = "https://api.exa.ai"
 
 TIMEOUT = httpx.Timeout(connect=10, read=30, write=10, pool=10)
 
-ARXIV_NS = {"atom": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}
+ARXIV_NS = {"atom": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}  # NOSONAR: XML namespace ids, not fetched
 
 
 def _exa_key() -> str:

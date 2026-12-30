@@ -124,14 +124,14 @@ export function useNotifications() {
     // Request notification permission on first user interaction
     const grantOnInteraction = () => {
       if ('Notification' in window && Notification.permission === 'default') {
-        Notification.requestPermission()
+        Notification.requestPermission().catch(() => {})
       }
       window.removeEventListener('click', grantOnInteraction)
     }
     window.addEventListener('click', grantOnInteraction)
 
     // Poll every 3 seconds
-    poll()
+    void poll()
     intervalRef.current = setInterval(poll, 3000)
 
     return () => {

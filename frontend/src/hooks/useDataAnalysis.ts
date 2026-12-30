@@ -35,7 +35,7 @@ export function useDataAnalysis() {
   }, [])
 
   useEffect(() => {
-    loadAll()
+    void loadAll()
   }, [loadAll])
 
   const selectResearch = useCallback(async (topic: string) => {

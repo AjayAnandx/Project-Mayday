@@ -12,7 +12,7 @@ _SENSITIVE_RELATION = re.compile(
     r"phone|mobile|whatsapp|e-?mail|address|password|passcode|otp|\bpin\b|aadhaa?r|\bpan\b"
     r"|account|iban|ifsc|card|cvv|ssn|passport|licen[cs]e|salary|bank", re.I)
 _SENSITIVE_WORD = re.compile(r"\b(phone|mobile|password|otp|aadhaa?r|passport)\b", re.I)
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")  # NOSONAR: applied to short memory values
 # Runs of digits with optional separators; only counted as a number to hide when
 # they hold >= 9 digits and are not a date/time (2026-11-20, 2026-07-23T10:31:39).
 _NUM_RUN = re.compile(r"\+?\d[\d\s().-]{6,}\d")

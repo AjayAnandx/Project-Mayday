@@ -104,7 +104,7 @@ def transcribe(jpeg: bytes) -> dict:
     except Exception as e:
         logger.warning("vision transcription failed: %s", e)
         raise VisionError("I couldn't reach the vision model. Check your connection and try again.") from e
-    text = re.sub(r"^```[a-z]*\n|\n```$", "", text).strip()  # models sometimes fence the answer
+    text = re.sub(r"(?:^```[a-z]*\n)|(?:\n```$)", "", text).strip()  # models sometimes fence the answer
     return {"text": text, "illegible": len(re.findall(r"\[illegible\]", text, re.I))}
 
 

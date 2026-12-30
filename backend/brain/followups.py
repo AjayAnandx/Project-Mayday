@@ -104,7 +104,7 @@ _CODE_TEST = re.compile(
     r"\btests?\s+(?:are\s+(?:failing|passing|broken|red|green)|is\s+(?:failing|passing|broken)|failing|failed|"
     r"passing|broke|suite|cases?|coverage|files?)\b|"
     r"\b(?:integration|e2e|end-to-end|regression|smoke|load|snapshot)\s+tests?\b|\b(?:pytest|jest|vitest|ci)\b", re.I)
-_QUESTION = re.compile(r"^\s*(?:when|what|how|where|why|can|could|should|do|does|is|are|will|which|who)\b|\?\s*$", re.I)
+_QUESTION = re.compile(r"(?:^\s*(?:when|what|how|where|why|can|could|should|do|does|is|are|will|which|who)\b)|(?:\?\s*$)", re.I)
 _PAST = re.compile(r"\b(?:had|finished|wrote|completed|gave|attended|just\s+did|was\s+(?:my|the))\b", re.I)
 _MINE = re.compile(r"\b(?:my|i\s+have|i've\s+got|i\s+got|i'm\s+(?:having|taking|writing|giving)|i\s+am\s+(?:having|taking|writing|giving)|"
                    r"i\s+(?:have\s+to\s+)?(?:write|take|give|attend))\b", re.I)

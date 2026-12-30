@@ -30,7 +30,7 @@ const DIAL_HELP: Record<string, string> = {
 
 function when(iso: string) {
   const d = new Date(iso)
-  return isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
 export function ThoughtsView() {
@@ -53,7 +53,7 @@ export function ThoughtsView() {
       setError(e instanceof Error ? e.message : String(e))
     }
   }, [])
-  useEffect(() => { load() }, [load])
+  useEffect(() => { void load() }, [load])
 
   const setDial = async (dial: string) => {
     const r = await fetch('/api/brain/proactive', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dial }) })
@@ -72,12 +72,12 @@ export function ThoughtsView() {
       setError(e instanceof Error ? e.message : String(e))
     }
     window.dispatchEvent(new CustomEvent('planner-changed'))
-    load()
+    void load()
   }
   const undo = async (id: string) => {
     await fetch(`/api/brain/actions/${id}/undo`, { method: 'POST' })
     window.dispatchEvent(new CustomEvent('planner-changed'))
-    load()
+    void load()
   }
 
   return (

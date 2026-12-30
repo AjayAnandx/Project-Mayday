@@ -15,6 +15,8 @@ def _to_slug(name: str) -> str:
 
 def sandbox_start(project_name: str) -> str:
     slug = _to_slug(project_name)
+    if not slug:
+        return f"Invalid project name '{project_name}'."
     runner = ProjectRunner.get_or_create(slug)
     return runner.prepare()
 
@@ -65,11 +67,19 @@ def sandbox_read_file(project_name: str, path: str) -> str:
     return runner.read_file(path)
 
 
-def sandbox_delete_file(project_name: str, path: str) -> str:
+def sandbox_delete_file(project_name: str, path: str, confirm: str | None = None) -> str:
     slug = _to_slug(project_name)
-    runner = ProjectRunner.get(slug)
+    runner = ProjectRunner.get(slug) if slug else None
     if not runner:
         return f"No sandbox found for '{project_name}'. Call sandbox_start first."
+    try:
+        full = runner._resolve_path(path)
+    except PermissionError as e:
+        return str(e)
+    if full == runner.project_dir.resolve():
+        return "Refused: cannot delete the project root."
+    if not file_confirm.consume(confirm, "delete", [str(full)]):
+        return file_confirm.request("delete", [str(full)], f"Delete {slug}/{path}?")
     return runner.delete_file(path)
 
 

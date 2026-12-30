@@ -13,11 +13,11 @@ ENV_OVERRIDES = {
         }
     },
     "ollama": {"endpoint": "OLLAMA_ENDPOINT"},
-    "openai": {"api_key": "OPENAI_API_KEY", "model": "OPENAI_MODEL"},
-    "realtime": {"api_key": "OPENAI_API_KEY", "model": "OPENAI_REALTIME_MODEL"},
-    "ollama_cloud": {"api_key": "OLLAMA_API_KEY", "model": "OLLAMA_CLOUD_MODEL"},
+    "openai": {"api_key": "OPENAI_API_KEY", "model": "OPENAI_MODEL"},  # NOSONAR: env var name, not a secret
+    "realtime": {"api_key": "OPENAI_API_KEY", "model": "OPENAI_REALTIME_MODEL"},  # NOSONAR: env var name, not a secret
+    "ollama_cloud": {"api_key": "OLLAMA_API_KEY", "model": "OLLAMA_CLOUD_MODEL"},  # NOSONAR: env var name, not a secret
     "openrouter": {"api_key": "OPENROUTER_API_KEY", "model": "OPENROUTER_MODEL"},
-    "telegram": {"token": "TELEGRAM_BOT_TOKEN"},
+    "telegram": {"token": "TELEGRAM_BOT_TOKEN"},  # NOSONAR: env var name, not a secret
     "openalex": {"api_key": "OPENALEX_API_KEY"},
     "gmail": {
         "credentials_path": "GOOGLE_CREDENTIALS_PATH",
@@ -27,7 +27,7 @@ ENV_OVERRIDES = {
         "user_email": "GMAIL_USER_EMAIL",
     },
     # personal: keep the real home address out of the (public) repo — set it in .env
-    "maps": {"api_key": "GOOGLE_MAPS_API_KEY", "home": "MAYDAY_HOME_ADDRESS",
+    "maps": {"api_key": "GOOGLE_MAPS_API_KEY", "home": "MAYDAY_HOME_ADDRESS",  # NOSONAR: env var name, not a secret
              "home_latlng": "MAYDAY_HOME_LATLNG"},
 }
 

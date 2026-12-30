@@ -93,8 +93,10 @@ def for_context(message: str) -> str:
     """Full block on a self-question (versioned), otherwise just the identity line."""
     if not _cfg()["enabled"]:
         return ""
+    from backend.brain.selfmodel.tuning import active_text
+    rules = active_text()  # Level 5: user-approved rules Mayday set for itself
     if is_self_query(message):
         text, evidence = render()
         save_version(text, evidence)
-        return text
-    return identity_line()
+        return "\n".join(x for x in (text, rules) if x)
+    return "\n".join(x for x in (identity_line(), rules) if x)

@@ -241,6 +241,15 @@ def _emit_turn_signals(text: str, conv_id: str, recent_user_texts: list[str] | N
         logger.debug("turn signals failed: %s", e)
         return 0.0, []
 
+_BG_TASKS: set = set()  # strong refs so fire-and-forget tasks are not garbage-collected mid-run
+
+
+def spawn_bg(coro) -> asyncio.Task:
+    t = asyncio.create_task(coro)
+    _BG_TASKS.add(t)
+    t.add_done_callback(_BG_TASKS.discard)
+    return t
+
 
 async def _background_remember(llm, text: str, conv_id: str, previous_assistant: str = "",
                                recent_user_texts: list[str] | None = None, channel: str = "chat"):
@@ -820,7 +829,8 @@ SELENIUM_TOOL_NAMES = {}  # Replaced by Playwright — kept empty for backward c
 
 FETCH_TOOL_NAMES = {"fetch"}
 
-SELF_TOOL_NAMES = {"whoami", "my_changes", "my_activity", "my_performance", "capabilities_at"}
+SELF_TOOL_NAMES = {"whoami", "my_changes", "my_activity", "my_performance", "capabilities_at",
+                   "self_fix_brief", "my_autonomy", "state_of_us"}
 
 GROUP_SETS = {
     "core": CORE_TOOL_NAMES,
@@ -1085,8 +1095,10 @@ async def _run_engine(
     query_classifier: QueryClassifier | None = None,
     humanize_output: bool = False,
     rich_cards: bool = False,
+    channel: str = "",
 ):
-    """``rich_cards``: the reply is shown in the web chat, which renders ```openui blocks
+    """``channel``: where the turn came from (web / telegram / voice), recorded in the self ledger.
+    ``rich_cards``: the reply is shown in the web chat, which renders ```openui blocks
     as cards. Telegram and the realtime voice worker leave it off."""
     now = datetime.now(timezone.utc).astimezone()
     # Research tools read the user's own words (budget presets, listed questions).
@@ -1475,7 +1487,7 @@ async def _run_engine(
         await _flush_fallback_notice(sender, llm)
     except asyncio.CancelledError:
         logger.info("WebSocket client disconnected during first LLM call")
-        return
+        raise
     except httpx.TimeoutException:
         logger.warning("LLM timed out on first call (large prompt / slow cloud model)")
         await _send_json(sender, {"type": "error", "content": "The model took too long to respond and timed out. Large research or build prompts on the cloud model can exceed the timeout — retry the request, or set `ollama.timeout` in config.yaml to a larger value."})
@@ -1598,7 +1610,7 @@ async def _run_engine(
                 content, tool_calls, _streamed = await _llm_turn(messages, loop_tools, llm_tool_choice)
                 await _flush_fallback_notice(sender, llm)
                 logger.info("LLM iter %d returned %s tool_calls: %s", iteration, len(tool_calls) if tool_calls else 0, [c.get("function", {}).get("name") for c in (tool_calls or [])])
-            except asyncio.CancelledError:
+            except asyncio.CancelledError:  # NOSONAR: deliberate, so the partial turn is still finished and saved
                 logger.info("WebSocket client disconnected during iterative tool loop")
                 break
             except httpx.TimeoutException:
@@ -1737,12 +1749,14 @@ async def _run_engine(
                             from backend.brain.selfmodel.events import record as _self_record
                             from backend.brain.selfmodel.metrics import reliability as _self_rel
                             _now_ts = datetime.now(timezone.utc).isoformat()
-                            _self_record("action", f"I held back {fn_name} to confirm with you (reliability "
-                                         f"{_self_rel(fn_name)['rate']:.0%})", f"gate:{conv.current_id or ''}:{_now_ts}",
+                            _rate = _self_rel(fn_name)['rate']
+                            _self_record("action", f"I held back {fn_name} to confirm with you (" + (
+                                         f"reliability {_rate:.0%}" if _rate is not None else "autonomy revoked") + ")", f"gate:{conv.current_id or ''}:{_now_ts}",
                                          ts=_now_ts, tool=fn_name, conversation_id=conv.current_id)
                     except Exception as _gexc:  # a gate error lets the tool run normally
                         logger.debug("self gate: %s", _gexc)
                     fn_args.pop("self_confirmed", None)
+                    fn_args.pop("self_confirm", None)
                     if _held:
                         tool_calls_log.append({"function": {"name": fn_name}, "result": _held, "args": fn_args, "is_error": False, "held": True})
                         conv.add_message("tool", _held, tool_call_id=tool_call_id)
@@ -2088,7 +2102,8 @@ async def _run_engine(
 
     try:  # self-model: tool outcomes (names, arg keys, error class; never values)
         from backend.brain.selfmodel.events import record_tool_calls
-        record_tool_calls(conv.current_id or "", tool_calls_log, getattr(llm, "last_provider", "") or "")
+        record_tool_calls(conv.current_id or "", tool_calls_log, getattr(llm, "last_provider", "") or "",
+                          channel=channel or ("web" if rich_cards else ""))
     except Exception as e:
         logger.debug("self events: %s", e)
 
@@ -2152,7 +2167,7 @@ async def _run_engine(
                 await _flush_fallback_notice(sender, llm)
                 if summary:
                     content = summary
-            except asyncio.CancelledError:
+            except asyncio.CancelledError:  # NOSONAR: deliberate, so the partial turn is still saved
                 logger.info("WebSocket client disconnected during final summary")
             except httpx.TimeoutException:
                 logger.warning("LLM timed out during final summary call")
@@ -2399,7 +2414,7 @@ async def chat_websocket(websocket: WebSocket):
                                        if _m.get("role") == "user"][-3:]
                     except Exception:
                         pass
-                    asyncio.create_task(_background_remember(llm, user_text, conv.current_id, _prev_asst,
+                    spawn_bg(_background_remember(llm, user_text, conv.current_id, _prev_asst,
                                                              _prev_users, "chat"))
                 except Exception:
                     pass
@@ -2516,6 +2531,7 @@ async def chat_websocket(websocket: WebSocket):
         logger.info("WebSocket disconnected")
     except asyncio.CancelledError:
         logger.info("WebSocket task cancelled (client disconnected)")
+        raise
     except RuntimeError:
         logger.info("WebSocket disconnected (RuntimeError)")
     except Exception as e:

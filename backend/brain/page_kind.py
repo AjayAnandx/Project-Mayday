@@ -50,7 +50,7 @@ PRIVATE_KINDS = {"health", "finance"}            # no topic, no entities, never 
 _QUERY_KEYS = ("q", "query", "k", "search", "search_query", "keyword", "destination", "text", "ss", "term", "searchtext",
                "_nkw", "field-keywords", "find_desc", "city", "dest")
 _MONEY = re.compile(r"(?:Rs\.?|INR|₹|\$|€|£)\s?\d[\d,]*(?:\.\d{1,2})?", re.I)
-_ORDER = re.compile(r"\border\s*(?:no\.?|id|number|#)\s*[:#]?\s*([A-Z0-9-]{6,24})", re.I)
+_ORDER = re.compile(r"\border\s*(?:no\.?|id|number|#)\s*(?:[:#]\s*)?([A-Z0-9-]{6,24})", re.I)
 _DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2}|\d{1,2}\s(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s\d{4})?)\b", re.I)
 
 
@@ -140,7 +140,7 @@ def looks_secret(text: str) -> bool:
 
 _CLIP: list[tuple[str, re.Pattern]] = [
     ("tracking_number", re.compile(r"^(1Z[0-9A-Z]{16}|[A-Z]{2}\d{9}[A-Z]{2}|\d{12,22})$")),
-    ("error_trace", re.compile(r"(Traceback \(most recent call last\)|^\s*at .+\(.+:\d+(:\d+)?\)|\b\w*(Error|Exception):\s)", re.M)),
+    ("error_trace", re.compile(r"(Traceback \(most recent call last\)|^\s*at [^\n(]+\([^\n()]+:\d+(:\d+)?\)|\b\w*(Error|Exception):\s)", re.M)),
     ("url", re.compile(r"^https?://\S+$")),
     ("email", re.compile(r"^[\w.+-]+@[\w-]+\.[\w.-]+$")),
     ("phone", re.compile(r"^\+?[\d][\d\s().-]{8,16}\d$")),

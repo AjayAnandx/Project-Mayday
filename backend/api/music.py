@@ -128,6 +128,8 @@ def trending(language: str | None = None, count: int = Query(default=10, ge=1, l
         tracks = res.get("tracks") or []
         err = res.get("error")
         if err and not tracks:
+            logger.warning("trending fetch failed: %s", err)
+            err = "Trending unavailable"
             # graceful degradation — empty trending with error
             _trending_cache = {"tracks": [], "error": err, "country": "IN"}
             _trending_cache_time = now
@@ -246,7 +248,8 @@ def stream_proxy(video_id: str = Query(..., min_length=5), redirect: bool = True
     res = resolve_stream(video_id.strip())
     if res.get("error"):
         # surface clean error as JSON, not 302, so frontend can show it
-        return JSONResponse(status_code=502, content={"error": res["error"], "video_id": video_id})
+        logger.warning("stream resolve failed for %s: %s", video_id, res["error"])
+        return JSONResponse(status_code=502, content={"error": "Stream unavailable", "video_id": video_id})
     url = res.get("stream_url") or ""
     if not url:
         raise HTTPException(status_code=502, detail="empty stream url")
@@ -262,7 +265,8 @@ def resolve(video_id: str = Query(..., min_length=5)):
     """JSON-only resolve (for debugging / proxy fallback via JS)."""
     res = resolve_stream(video_id.strip())
     if res.get("error"):
-        return JSONResponse(status_code=502, content=res)
+        logger.warning("resolve failed for %s: %s", video_id, res["error"])
+        return JSONResponse(status_code=502, content={"error": "Stream unavailable", "video_id": video_id})
     return res
 
 

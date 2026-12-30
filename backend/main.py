@@ -3,6 +3,7 @@ import os
 import asyncio
 import ipaddress
 import re
+import sys
 
 from contextlib import asynccontextmanager
 
@@ -24,8 +25,38 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 logger = logging.getLogger(__name__)
 
 
+_instance_lock_fd = None
+
+
+def acquire_instance_lock(path):
+    """Exclusive OS lock held for process life; returns the fd, or None if another process holds it."""
+    global _instance_lock_fd
+    os.makedirs(os.path.dirname(str(path)), exist_ok=True)
+    fd = os.open(str(path), os.O_RDWR | os.O_CREAT)
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    _instance_lock_fd = fd
+    return fd
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Two backends on one data folder clobber each other's stores and double-run scheduler/Telegram.
+    # Skipped under pytest: tests import the app while the real service may hold the lock.
+    if "pytest" not in sys.modules and os.environ.get("MAYDAY_ALLOW_SECOND_INSTANCE") != "1":
+        from backend.db.database import DB_DIR
+        if acquire_instance_lock(DB_DIR / "mayday.instance.lock") is None:
+            raise SystemExit(f"Another Mayday backend already holds {DB_DIR / 'mayday.instance.lock'}; "
+                             "stop it or set MAYDAY_ALLOW_SECOND_INSTANCE=1")
+
     from backend.core.data_store import get_store
     get_store()
     logger.info("Data store initialized")
@@ -53,7 +84,8 @@ async def lifespan(app: FastAPI):
     # Music stack version probe (log-only, never blocks startup)
     try:
         import subprocess as _sp
-        _v = _sp.run(
+        _v = await asyncio.to_thread(
+            _sp.run,
             ["python", "-m", "yt_dlp", "--version"],
             capture_output=True, text=True, timeout=5,
             creationflags=_sp.CREATE_NO_WINDOW if os.name == "nt" else 0,
@@ -92,26 +124,28 @@ async def lifespan(app: FastAPI):
     except Exception as _e:
         logger.warning("Telegram poller failed to start: %s", _e)
 
-    yield
-    if telegram_task:
-        telegram_task.cancel()
-        try:
-            await telegram_task
-        except asyncio.CancelledError:
-            pass
-        except Exception as _e:
-            logger.warning("Telegram poller stop error: %s", _e)
-        logger.info("Telegram poller stopped")
-    task.cancel()
     try:
-        await task
-    except asyncio.CancelledError:
-        pass
-    logger.info("Scheduler stopped")
-    from backend.core.project_runner import ProjectRunner
-    orphan_count = ProjectRunner.cleanup_orphans()
-    if orphan_count:
-        logger.info("Cleaned up %d orphaned process(es)", orphan_count)
+        yield
+    finally:
+        if telegram_task:
+            telegram_task.cancel()
+            try:
+                await telegram_task
+            except asyncio.CancelledError:  # NOSONAR: awaiting our own just-cancelled task
+                pass
+            except Exception as _e:
+                logger.warning("Telegram poller stop error: %s", _e)
+            logger.info("Telegram poller stopped")
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:  # NOSONAR: awaiting our own just-cancelled task
+            pass
+        logger.info("Scheduler stopped")
+        from backend.core.project_runner import ProjectRunner
+        orphan_count = ProjectRunner.cleanup_orphans()
+        if orphan_count:
+            logger.info("Cleaned up %d orphaned process(es)", orphan_count)
 
 
 app = FastAPI(title="Mayday Backend", version="1.0.0", lifespan=lifespan)
@@ -120,9 +154,10 @@ ALLOWED_ORIGINS = ["http://localhost:5173", "http://localhost:5174", "http://loc
                    "http://localhost:8772", "file://"]
 # Only this user's own tailnet (server.tailnet in config.yaml), never any *.ts.net name.
 _TAILNET = re.escape(str((_load_config().get("server") or {}).get("tailnet") or "").strip(".")) or "no-tailnet.invalid"
-ALLOWED_ORIGIN_RE = rf"http://(100\.\d+\.\d+\.\d+:\d+|[a-z0-9-]+\.{_TAILNET}(?::\d+)?)"
+# 100.x limited to Tailscale CGNAT 100.64.0.0/10 (not the whole public 100.0.0.0/8).
+ALLOWED_ORIGIN_RE = rf"http://(100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+:\d+|[a-z0-9-]+\.{_TAILNET}(?::\d+)?)"
 # The service listens on 0.0.0.0 for Tailscale; only this PC and the tailnet may call it.
-_TRUSTED_NETS = [ipaddress.ip_network(n) for n in ("127.0.0.0/8", "::1/128", "100.64.0.0/10", "fd7a:115c:a1e0::/48")]
+_TRUSTED_NETS = [ipaddress.ip_network(n) for n in ("127.0.0.0/8", "::1/128", "100.64.0.0/10", "fd7a:115c:a1e0::/48")]  # NOSONAR: Tailscale CGNAT ranges
 
 
 def client_allowed(host: str | None) -> bool:
@@ -144,6 +179,27 @@ def origin_allowed(origin: str | None) -> bool:
     return not origin or origin in ALLOWED_ORIGINS or bool(re.fullmatch(ALLOWED_ORIGIN_RE, origin))
 
 
+def host_allowed(host: str | None) -> bool:
+    """DNS rebinding: a foreign name resolving to us must not reach the API, even without Origin."""
+    if not host:
+        return True  # HTTP/1.0 / in-process callers send no Host
+    h = host.strip().lower()
+    h = h[1:h.index("]")] if h.startswith("[") and "]" in h else h.rsplit(":", 1)[0] if h.count(":") == 1 else h
+    if h in ("localhost", "127.0.0.1", "::1", "testserver"):
+        return True
+    if "." not in h and ":" not in h:  # bare MagicDNS short name
+        return True
+    if _TAILNET != "no-tailnet.invalid" and h.endswith("." + _TAILNET.replace("\\", "")):
+        return True
+    try:
+        return ipaddress.ip_address(h) in ipaddress.ip_network("100.64.0.0/10")
+    except ValueError:
+        return False
+
+
+_SANDBOXED_PREFIXES = ("/projects/", "/research/", "/uploads/")
+
+
 class OriginGuard:
     """CORS only hides responses and never covers WebSockets; this refuses the request itself."""
 
@@ -154,7 +210,9 @@ class OriginGuard:
         if scope["type"] in ("http", "websocket"):
             origin = dict(scope.get("headers") or []).get(b"origin")
             client = (scope.get("client") or (None,))[0]
-            if not client_allowed(client) or not origin_allowed(origin.decode("latin-1") if origin else None):
+            host = dict(scope.get("headers") or []).get(b"host")
+            if (not client_allowed(client) or not host_allowed(host.decode("latin-1") if host else None)
+                    or not origin_allowed(origin.decode("latin-1") if origin else None)):
                 if scope["type"] == "websocket":
                     await send({"type": "websocket.close", "code": 1008})
                 else:
@@ -162,10 +220,18 @@ class OriginGuard:
                                 "headers": [(b"content-type", b"text/plain")]})
                     await send({"type": "http.response.body", "body": b"Forbidden origin"})
                 return
+            if scope["type"] == "http" and scope.get("path", "").startswith(_SANDBOXED_PREFIXES):
+                # user/LLM-generated HTML is served same-origin; sandbox it away from the API
+                async def send_sandboxed(msg, _send=send):
+                    if msg["type"] == "http.response.start":
+                        msg["headers"] = [*msg.get("headers", []), (b"content-security-policy", b"sandbox allow-scripts")]
+                    await _send(msg)
+                await self.app(scope, receive, send_sandboxed)
+                return
         await self.app(scope, receive, send)
 
 
-app.add_middleware(
+app.add_middleware(  # NOSONAR: OriginGuard is deliberately outermost so forbidden origins never reach CORS
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
     allow_origin_regex=ALLOWED_ORIGIN_RE,

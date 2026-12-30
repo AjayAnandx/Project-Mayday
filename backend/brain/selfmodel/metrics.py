@@ -8,7 +8,9 @@ from backend.brain.selfmodel import SUBJECT, _cfg, _store
 
 def _since(days: int | None, now: datetime | None) -> str:
     days = days or _cfg()["window_days"]
-    return ((now or datetime.now(timezone.utc)) - timedelta(days=days)).isoformat()
+    start = ((now or datetime.now(timezone.utc)) - timedelta(days=days)).isoformat()
+    from backend.brain.selfmodel.continuity import baseline_since
+    return max(start, baseline_since() or "")  # Level 6: scores from an older chat model don't count
 
 
 def tool_stats(days: int | None = None, now: datetime | None = None) -> list[dict]:
@@ -73,7 +75,22 @@ def refresh_strengths(now: datetime | None = None) -> dict:
 def needs_confirmation(tool: str, args: dict | None) -> str | None:
     """Level 4: hold back a gated tool whose recorded success rate is low until the user confirms."""
     cfg = _cfg()
-    if not cfg["enabled"] or tool not in cfg["gate_tools"] or (args or {}).get("self_confirmed") is True:
+    if not cfg["enabled"]:
+        return None
+    from backend.brain.selfmodel.relational import is_revoked
+    if is_revoked(tool):  # Level 7: the user took autonomy back; only the user's own tap on the card releases it
+        import json
+        from backend.core import file_confirm
+        rest = {k: v for k, v in (args or {}).items() if k not in ("self_confirm", "self_confirmed")}
+        extra = {"args": json.dumps(rest, sort_keys=True, default=str)}
+        if file_confirm.consume((args or {}).get("self_confirm"), f"self:{tool}", [], extra):
+            return None
+        return file_confirm.request(f"self:{tool}", [], f"You revoked my autonomy for {tool}'s group, so I need "
+                                    f"your OK to run {tool}. When approved, call it again with self_confirm=<id>.",
+                                    extra)
+    if (args or {}).get("self_confirmed") is True:
+        return None
+    if tool not in cfg["gate_tools"]:
         return None
     r = reliability(tool)
     if not r["enough"] or r["rate"] >= cfg["gate_rate"]:

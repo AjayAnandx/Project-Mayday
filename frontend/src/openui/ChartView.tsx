@@ -198,7 +198,7 @@ export function ChartView(raw: Props) {
     .map(s => ({
       name: String(s.name ?? 'Value'),
       values: labels.map((_, i) => {
-        const v = Array.isArray(s.values) ? Number(s.values[i]) : NaN
+        const v = Array.isArray(s.values) ? Number(s.values[i]) : Number.NaN
         return Number.isFinite(v) ? v : 0
       }),
     }))

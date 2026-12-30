@@ -34,7 +34,7 @@ export function PopoutManager({ tabs, onClose, onFocus, onTogglePlay, onHide }: 
             >
               {t.isPlaying ? <Pause className="h-3.5 w-3.5 fill-crust" /> : <Play className="h-3.5 w-3.5 fill-text ml-0.5" />}
             </button>
-            <div className="min-w-0 flex-1 cursor-pointer" onClick={() => onFocus(t.id)} title="Bring tab to front">
+            <div className="min-w-0 flex-1 cursor-pointer" onClick={() => onFocus(t.id)} role="button" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onFocus(t.id) } }} title="Bring tab to front">
               <p className="text-xs font-medium text-text truncate">{t.title}</p>
               <p className="text-[11px] text-overlay1 truncate">{t.artist} · {t.duration || ''} · {t.startTime}s</p>
             </div>

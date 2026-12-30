@@ -51,7 +51,7 @@ function ImportTab() {
   }, [])
 
   useEffect(() => {
-    loadFiles()
+    void loadFiles()
   }, [loadFiles])
 
   useEffect(() => {
@@ -134,12 +134,15 @@ function ImportTab() {
     <div className="flex flex-col h-full gap-4">
       <div
         className="shrink-0 border-2 border-dashed border-white/10 rounded-xl p-4 text-center text-xs text-overlay0 hover:border-green/30 hover:text-green/70 transition-colors cursor-pointer"
+        role="button"
+        tabIndex={0}
         onClick={() => fileInputRef.current?.click()}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInputRef.current?.click() } }}
         onDragOver={(e) => e.preventDefault()}
         onDrop={async (e) => {
           e.preventDefault()
           const file = e.dataTransfer.files[0]
-          if (file) handleUpload(file)
+          if (file) void handleUpload(file)
         }}
       >
         <input
@@ -149,7 +152,7 @@ function ImportTab() {
           className="hidden"
           onChange={(e) => {
             const f = e.target.files?.[0]
-            if (f) handleUpload(f)
+            if (f) void handleUpload(f)
             e.target.value = ''
           }}
         />
@@ -561,7 +564,7 @@ function ChartsTab() {
   }, [mode, active, activeResearch, activeProject])
 
   useEffect(() => {
-    loadHistory()
+    void loadHistory()
   }, [loadHistory])
 
   const handleGenerate = async () => {

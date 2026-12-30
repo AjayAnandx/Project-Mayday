@@ -4,6 +4,7 @@ import threading
 import uuid
 import logging
 from pathlib import Path
+from backend.core.safe_path import safe_join
 
 from backend.core.config import load_config
 from backend.core.search_index import NgramIndex
@@ -56,10 +57,10 @@ class PDFStore:
         return meta
 
     def _meta_path(self, doc_id: str) -> Path:
-        return self._base / f"{doc_id}_meta.json"
+        return safe_join(self._base, f"{doc_id}_meta.json")
 
     def _pdf_path(self, doc_id: str) -> Path:
-        return self._base / f"{doc_id}.pdf"
+        return safe_join(self._base, f"{doc_id}.pdf")
 
     def upload(self, file_bytes: bytes, filename: str) -> dict:
         sha256 = hashlib.sha256(file_bytes).hexdigest()

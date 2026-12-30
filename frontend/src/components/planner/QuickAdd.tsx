@@ -73,7 +73,7 @@ export function QuickAdd({ onAdd }: { onAdd: (text: string) => Promise<unknown> 
           ref={inputRef}
           value={text}
           onChange={e => setText(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter') submit(); if (e.key === 'Escape') { setText(''); inputRef.current?.blur() } }}
+          onKeyDown={e => { if (e.key === 'Enter') void submit(); if (e.key === 'Escape') { setText(''); inputRef.current?.blur() } }}
           placeholder='Add anything — "Pay rent every month on the 1st at 9am #home !p1"  ·  "Ravi to send the deck by friday"'
           aria-label="Quick add to planner"
           className="flex-1 min-w-0 bg-transparent text-sm text-text placeholder:text-overlay0 focus:outline-none"

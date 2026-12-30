@@ -59,9 +59,9 @@ def _index_text(desc: str) -> str:
     if _INDEX_STRIP_RE is None:
         import re as _re
         _INDEX_STRIP_RE = _re.compile(
-            r"\s+(Do NOT use|NEVER|ONLY|Only use|Use instead)\b", _re.IGNORECASE)
+            r"\s(Do NOT use|NEVER|ONLY|Only use|Use instead)\b", _re.IGNORECASE)
     parts = _INDEX_STRIP_RE.split(desc or "", maxsplit=1)
-    return parts[0]
+    return parts[0].rstrip() if len(parts) > 1 else parts[0]
 
 
 def _stem(word: str) -> str:

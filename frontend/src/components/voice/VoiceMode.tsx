@@ -160,10 +160,10 @@ export function VoiceMode({ onExit }: VoiceModeProps) {
   const interim = mode === 'realtime' ? rt.interimText : voice.interimText
   const toggle = () => {
     if (mode === 'realtime') {
-      if (rt.state === 'idle') rt.start()
+      if (rt.state === 'idle') void rt.start()
       else rt.stop()
     } else if (voice.state === 'idle') {
-      voice.start()
+      void voice.start()
     } else {
       voice.stop()
     }

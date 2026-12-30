@@ -1,6 +1,7 @@
 import json
 import uuid
 from pathlib import Path
+from backend.core.safe_path import safe_join
 from typing import Any
 
 import pandas as pd
@@ -123,7 +124,10 @@ def import_data(file_id: str, sheet_name: str | None = None, header_row: int = 0
     
     if not file_id or Path(file_id).name != file_id or file_id in (".", ".."):
         return {"error": f"Invalid file_id: {file_id}"}  # bare upload names only, no ../ or drive paths
-    file_path = uploads_dir / file_id
+    try:
+        file_path = safe_join(uploads_dir, file_id)
+    except ValueError:
+        return {"error": f"Invalid file_id: {file_id}"}
     if not file_path.exists():
         return {"error": f"File not found: {file_id}"}
 
@@ -234,7 +238,10 @@ def _read_file_as_df(file_id: str, sheet_name: str | None = None, header_row: in
     if not uploads_dir.is_absolute():
         uploads_dir = Path(__file__).resolve().parent.parent.parent / uploads_dir
     
-    file_path = uploads_dir / file_id
+    try:
+        file_path = safe_join(uploads_dir, file_id)
+    except ValueError:
+        return {"error": f"Invalid file_id: {file_id}"}
     if file_path.suffix.lower() in (".xlsx", ".xls"):
         return pd.read_excel(file_path, sheet_name=sheet_name or 0, header=header_row)
     elif file_path.suffix.lower() == ".csv":
@@ -342,7 +349,10 @@ def save_uploaded_file(file_content: bytes, filename: str) -> str:
         raise ValueError(f"File too large ({len(file_content)} bytes). Max {MAX_UPLOAD_BYTES} bytes (50 MB).")
     
     file_id = f"{uuid.uuid4().hex[:12]}_{safe_name}"
-    file_path = uploads_dir / file_id
+    try:
+        file_path = safe_join(uploads_dir, file_id)
+    except ValueError:
+        return {"error": f"Invalid file_id: {file_id}"}
     file_path.write_bytes(file_content)
     
     return file_id

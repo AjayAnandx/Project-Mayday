@@ -1,4 +1,5 @@
 """Slash command handlers for the Telegram bot."""
+import asyncio
 import json
 import logging
 from pathlib import Path
@@ -6,12 +7,37 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 
-def _escape_md(text: str) -> str:
-    import re
-    return re.sub(r"([_*\[\]()~`>#+\-=|{}.!\\])", r"\\\1", text)
+from functools import wraps
+
+from backend.telegram import bot as _bot
+from backend.telegram.sender import escape_markdown_v2 as _escape_md
+
+
+def _authorized(update) -> bool:
+    chat = update.effective_chat
+    user = update.effective_user
+    return chat is not None and _bot._is_authorized(chat.id, user.id if user else None)
+
+
+def _require_auth(fn):
+    """Unauthorized chats get a refusal and no data."""
+    @wraps(fn)
+    async def wrapper(update, context):
+        if not _authorized(update):
+            if update.message:
+                await update.message.reply_text("Not authorized.")
+            return
+        return await fn(update, context)
+    return wrapper
 
 
 async def cmd_start(update, context):
+    if not _authorized(update):
+        # the chat id is all an unknown chat gets, so the owner can add it to the allowlist
+        chat_id = update.effective_chat.id if update.effective_chat else "?"
+        await update.message.reply_text(
+            f"Not authorized. Your chat_id is {chat_id}. Add it to config.yaml telegram.allowed_chat_ids.")
+        return
     text = (
         "👋 *Welcome to Mayday\\!*\n\n"
         "I'm your AI personal assistant — todos, calendar, projects, research, data \\& files\\.\n\n"
@@ -28,9 +54,11 @@ async def cmd_start(update, context):
     )
     await update.message.reply_text(text, parse_mode="MarkdownV2")
 
+@_require_auth
 async def cmd_help(update, context):
     await cmd_start(update, context)
 
+@_require_auth
 async def cmd_topics(update, context):
     query = " ".join(context.args) if context.args else ""
     from backend.core.research_store import get_research_store
@@ -82,6 +110,7 @@ async def cmd_topics(update, context):
         out = out[:3800] + "\n…"
     await update.message.reply_text(out, parse_mode="MarkdownV2")
 
+@_require_auth
 async def cmd_status(update, context):
     from backend.core.config import load_config
     cfg = load_config()
@@ -136,6 +165,7 @@ async def _resolve_topic(query: str) -> tuple[str | None, str | None]:
         return None, f"Multiple matches for '{q}':\n{pretty}\nPlease be more specific."
     return None, f"No topic/project found matching '{q}'. Use /topics to list."
 
+@_require_auth
 async def cmd_pdf(update, context):
     args = list(context.args) if context.args else []
     if not args:
@@ -157,11 +187,11 @@ async def cmd_pdf(update, context):
     if is_table:
         from backend.functions.data_export import export_dataset_pdf
         # try research first, then project
-        res = export_dataset_pdf(resolved, store_type="research")
+        res = await asyncio.to_thread(export_dataset_pdf, resolved, store_type="research")
         try:
             j = json.loads(res)
             if "error" in j and "not found" in j["error"].lower():
-                res2 = export_dataset_pdf(resolved, store_type="project")
+                res2 = await asyncio.to_thread(export_dataset_pdf, resolved, store_type="project")
                 j2 = json.loads(res2)
                 if "error" not in j2:
                     res = res2
@@ -184,7 +214,7 @@ async def cmd_pdf(update, context):
         if not p.exists():
             await update.message.reply_text(f"⚠️ File not found after export: {_escape_md(str(p))}", parse_mode="MarkdownV2")
             return
-        await update.message.reply_document(document=open(p, "rb"), filename=p.name)
+        await update.message.reply_document(document=await asyncio.to_thread(Path(p).read_bytes), filename=p.name)
         return
     else:
         from backend.functions.research_functions import generate_report
@@ -194,13 +224,13 @@ async def cmd_pdf(update, context):
         # research report first
         proj = rs._get_by_topic(resolved)
         if proj:
-            res = generate_report(resolved, format="pdf")
+            res = await asyncio.to_thread(generate_report, resolved, format="pdf")
             # generate_report returns human string, but also creates pdf at .../outputs/report.pdf
             # extract pdf path
             outputs_dir = rs.get_outputs_dir(proj)
             pdf_path = outputs_dir / "report.pdf"
             if pdf_path.exists():
-                await update.message.reply_document(document=open(pdf_path, "rb"), filename=f"{proj['slug']}_report.pdf")
+                await update.message.reply_document(document=await asyncio.to_thread(Path(pdf_path).read_bytes), filename=f"{proj['slug']}_report.pdf")
                 return
             # fallback: check result string for pdf path pattern
             m = None
@@ -209,7 +239,7 @@ async def cmd_pdf(update, context):
             if mm:
                 pp = Path(mm.group(1))
                 if pp.exists():
-                    await update.message.reply_document(document=open(pp, "rb"), filename=pp.name)
+                    await update.message.reply_document(document=await asyncio.to_thread(Path(pp).read_bytes), filename=pp.name)
                     return
             await update.message.reply_text(_escape_md(res)[:3500], parse_mode="MarkdownV2")
             return
@@ -226,9 +256,9 @@ async def cmd_pdf(update, context):
             # Convert first md or combined
             if len(mds) == 1:
                 from backend.core.md_pdf import convert_md_file_to_pdf
-                conv = convert_md_file_to_pdf(mds[0])
+                conv = await asyncio.to_thread(convert_md_file_to_pdf, mds[0])
                 if conv.get("status") == "ok":
-                    await update.message.reply_document(document=open(conv["pdf_path"], "rb"), filename=Path(conv["pdf_path"]).name)
+                    await update.message.reply_document(document=await asyncio.to_thread(Path(conv["pdf_path"]).read_bytes), filename=Path(conv["pdf_path"]).name)
                     return
                 await update.message.reply_text(f"⚠️ Conversion failed: {_escape_md(conv.get('message',''))}", parse_mode="MarkdownV2")
                 return
@@ -246,14 +276,15 @@ async def cmd_pdf(update, context):
                 fd, tmp = tempfile.mkstemp(suffix=".pdf")
                 import os
                 os.close(fd)
-                conv = markdown_to_pdf(combined, title=resolved, out_path=tmp)
+                conv = await asyncio.to_thread(markdown_to_pdf, combined, title=resolved, out_path=tmp)
                 if conv.get("status") == "ok":
-                    await update.message.reply_document(document=open(conv["pdf_path"], "rb"), filename=f"{_escape_md(resolved).replace(' ', '_')}.pdf")
+                    await update.message.reply_document(document=await asyncio.to_thread(Path(conv["pdf_path"]).read_bytes), filename=f"{_escape_md(resolved).replace(' ', '_')}.pdf")
                     return
                 await update.message.reply_text(f"⚠️ Could not build PDF for project {_escape_md(resolved)}", parse_mode="MarkdownV2")
                 return
         await update.message.reply_text(f"⚠️ No research or project found for *{_escape_md(resolved)}*", parse_mode="MarkdownV2")
 
+@_require_auth
 async def cmd_csv(update, context):
     args = list(context.args) if context.args else []
     if not args:
@@ -265,7 +296,7 @@ async def cmd_csv(update, context):
         await update.message.reply_text(_escape_md(err), parse_mode="MarkdownV2")
         return
     from backend.functions.data_export import export_research_dataset
-    res = export_research_dataset(resolved)
+    res = await asyncio.to_thread(export_research_dataset, resolved)
     try:
         j = json.loads(res)
     except Exception:
@@ -282,10 +313,11 @@ async def cmd_csv(update, context):
             csv_path = Path(p)
             break
     if csv_path and csv_path.exists():
-        await update.message.reply_document(document=open(csv_path, "rb"), filename=csv_path.name)
+        await update.message.reply_document(document=await asyncio.to_thread(Path(csv_path).read_bytes), filename=csv_path.name)
     else:
         await update.message.reply_text(_escape_md(j.get("message","CSV exported")[:3500]), parse_mode="MarkdownV2")
 
+@_require_auth
 async def cmd_chart(update, context):
     args = list(context.args) if context.args else []
     if not args:
@@ -304,7 +336,7 @@ async def cmd_chart(update, context):
         await update.message.reply_text(f"⚠️ No research found for *{_escape_md(resolved)}*", parse_mode="MarkdownV2")
         return
     await update.message.reply_text(f"Generating chart for *{_escape_md(resolved)}*…", parse_mode="MarkdownV2")
-    res = generate_chart(resolved, chart_type="auto")
+    res = await asyncio.to_thread(generate_chart, resolved, chart_type="auto")
     if res.startswith("Error"):
         await update.message.reply_text(_escape_md(res[:3500]), parse_mode="MarkdownV2")
         return
@@ -312,7 +344,7 @@ async def cmd_chart(update, context):
         from backend.telegram.sender import _chart_png_from_result
         png = _chart_png_from_result(res)  # chart.png written by backend/core/chart_image.py
         if png:
-            await update.message.reply_photo(photo=open(png, "rb"), caption=f"📊 {resolved}")
+            await update.message.reply_photo(photo=await asyncio.to_thread(Path(png).read_bytes), caption=f"📊 {resolved}")
         else:
             j = json.loads(res)
             await update.message.reply_text(
@@ -321,6 +353,7 @@ async def cmd_chart(update, context):
     except Exception as e:
         await update.message.reply_text(f"⚠️ Chart error: {_escape_md(str(e)[:1000])}", parse_mode="MarkdownV2")
 
+@_require_auth
 async def cmd_file(update, context):
     args = list(context.args) if context.args else []
     if not args:
@@ -328,7 +361,7 @@ async def cmd_file(update, context):
         return
     keyword = " ".join(args).strip()
     from backend.functions.document_functions import locate_and_prepare_file
-    res = locate_and_prepare_file(name=keyword)
+    res = await asyncio.to_thread(locate_and_prepare_file, name=keyword)
     try:
         j = json.loads(res)
     except Exception:
@@ -363,10 +396,10 @@ async def cmd_file(update, context):
         return
     # send appropriately
     if kind == "pdf" or p.suffix.lower() == ".pdf":
-        await update.message.reply_document(document=open(p, "rb"), filename=p.name)
+        await update.message.reply_document(document=await asyncio.to_thread(Path(p).read_bytes), filename=p.name)
     elif kind == "csv" or p.suffix.lower() == ".csv":
-        await update.message.reply_document(document=open(p, "rb"), filename=p.name)
+        await update.message.reply_document(document=await asyncio.to_thread(Path(p).read_bytes), filename=p.name)
     elif p.suffix.lower() == ".png":
-        await update.message.reply_photo(photo=open(p, "rb"), caption=name)
+        await update.message.reply_photo(photo=await asyncio.to_thread(Path(p).read_bytes), caption=name)
     else:
-        await update.message.reply_document(document=open(p, "rb"), filename=p.name)
+        await update.message.reply_document(document=await asyncio.to_thread(Path(p).read_bytes), filename=p.name)

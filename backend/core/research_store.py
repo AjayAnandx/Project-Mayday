@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import re
 import shutil
 import threading
@@ -8,6 +9,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from backend.core.safe_path import safe_join
 
 from backend.core.config import load_config
 from backend.db.database import Database
@@ -287,7 +289,7 @@ class ResearchStore:
                 slug = p.get("slug", "")
                 if not slug:
                     continue
-                topic_dir = self._outputs_dir / slug
+                topic_dir = safe_join(self._outputs_dir, slug)
                 outputs_dir = topic_dir / "outputs"
                 artifacts_dir = topic_dir / "artifacts"
                 if not outputs_dir.is_dir():
@@ -415,11 +417,13 @@ class ResearchStore:
 
     def _maybe_backup(self):
         now = time.monotonic()
-        if self._last_backup == 0.0 or now - self._last_backup >= BACKUP_INTERVAL_S:
+        if self._last_backup <= 0.0 or now - self._last_backup >= BACKUP_INTERVAL_S:
             bak = self._db.path.with_name(self._db.path.name + ".bak")
             try:
-                bak.unlink(missing_ok=True)
-                self._db.backup(bak)
+                tmp = bak.with_name(bak.name + ".tmp")
+                tmp.unlink(missing_ok=True)  # VACUUM INTO refuses an existing file
+                self._db.backup(tmp)
+                os.replace(tmp, bak)
                 self._last_backup = now
             except Exception as e:
                 logger.warning("research backup failed: %s", e)
@@ -709,10 +713,10 @@ class ResearchStore:
 
     def get_outputs_dir(self, project: dict) -> Path:
         """Legacy outputs dir (kept for compatibility). New code should use get_reports_dir/get_figures_dir."""
-        return self._outputs_dir / project["slug"] / "outputs"
+        return safe_join(self._outputs_dir, project["slug"], "outputs")
 
     def get_artifacts_dir(self, project: dict) -> Path:
-        return self._outputs_dir / project["slug"] / "artifacts"
+        return safe_join(self._outputs_dir, project["slug"], "artifacts")
 
     def get_reports_dir(self, project: dict) -> Path:
         return self.get_artifacts_dir(project) / "reports"
@@ -819,7 +823,7 @@ class ResearchStore:
             return outputs if outputs else []
 
     def get_notes_dir(self, project: dict) -> Path:
-        return self._outputs_dir / project["slug"] / "notes"
+        return safe_join(self._outputs_dir, project["slug"], "notes")
 
     def add_research_note(self, topic: str, filename: str, content: str, force: bool = False) -> dict:
         with self._lock:
@@ -828,6 +832,8 @@ class ResearchStore:
                 return {"error": f"Research '{topic}' not found"}
             if not filename.strip():
                 return {"error": "Note filename cannot be empty"}
+            if Path(filename).name != filename or ".." in filename or "\\" in filename:
+                return {"error": "Note filename must be a plain file name"}
             if not filename.endswith(".md"):
                 filename += ".md"
             notes_dir = self.get_notes_dir(project)
@@ -949,7 +955,7 @@ class ResearchStore:
             target_folder = pstore.projects_dir / target["folder"]
             target_folder.mkdir(parents=True, exist_ok=True)
 
-            src_topic_dir = self._outputs_dir / project["slug"]
+            src_topic_dir = safe_join(self._outputs_dir, project["slug"])
             copied = {"notes": [], "outputs": [], "artifacts": []}
             for sub in ("notes", "outputs", "artifacts"):
                 src = src_topic_dir / sub
@@ -1242,7 +1248,7 @@ class ResearchStore:
     # ── evidence model: sources, claims, runs ───────────────────────────────
 
     def get_topic_dir(self, project: dict) -> Path:
-        return self._outputs_dir / project["slug"]
+        return safe_join(self._outputs_dir, project["slug"])
 
     def _require(self, topic: str) -> dict:
         project = self._find_by_topic(topic)

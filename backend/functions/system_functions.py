@@ -51,6 +51,8 @@ def _build_search_dirs() -> list[str]:
 
 
 def _search_registry_app(name: str) -> str | None:
+    if not _APP_NAME.fullmatch(name or ""):
+        return None
     try:
         result = subprocess.run(
             [
@@ -106,6 +108,8 @@ def _search_dirs_for_app(name: str) -> str | None:
 
 
 def _search_start_menu_shortcut(name: str) -> str | None:
+    if not _APP_NAME.fullmatch(name or ""):
+        return None
     target = name.lower().removesuffix(".exe")
     start_menu_dirs = [
         os.environ.get("ALLUSERSPROFILE", "") + "\\Microsoft\\Windows\\Start Menu\\Programs",
@@ -179,9 +183,15 @@ def _find_app_path(name: str) -> str | None:
     return None
 
 
+_APP_NAME = re.compile(r"[A-Za-z0-9 ._+-]+")
+_SCRIPT_EXTS = {".ps1", ".psm1", ".bat", ".cmd", ".vbs"}
+
+
 def open_application(name: str) -> str:
     if not name or not name.strip():
         return "Error: No application name provided."
+    if not _APP_NAME.fullmatch(name.strip()):  # name is pasted into PowerShell strings by the search helpers
+        return f"Error: invalid application name '{name}'."
     app_path = _find_app_path(name.strip())
     if not app_path:
         return f"Application '{name}' is not available on this system. No installed app found matching that name."
@@ -412,6 +422,17 @@ def read_file(path: str) -> str:
         return f"Error reading file: {e}"
 
 
+def _exec_write_guard(p: Path, confirm: str | None, op: str) -> str:
+    """'' if the write may go ahead. .git (hooks) is refused; script files need the user's OK."""
+    if ".git" in {x.lower() for x in p.parts}:
+        return f"Access denied: writing inside .git is not allowed ('{p}')."
+    if p.suffix.lower() in _SCRIPT_EXTS:
+        from backend.core import file_confirm
+        if not file_confirm.consume(confirm, op, [str(p)]):
+            return file_confirm.request(op, [str(p)], f"Write script file {p}? It could run code later.")
+    return ""
+
+
 def write_file(path: str, content: str, confirm: str | None = None) -> str:
     if not path or not path.strip():
         return "Error: No file path provided."
@@ -421,7 +442,10 @@ def write_file(path: str, content: str, confirm: str | None = None) -> str:
         p = Path(path.strip())
         if not _is_path_allowed(p):
             return f"Access denied: path '{path}' is not in allowed directories (Documents, Desktop, projects)."
-        if p.exists():
+        if p.suffix.lower() in _SCRIPT_EXTS or ".git" in {x.lower() for x in p.parts}:
+            if blocked := _exec_write_guard(p, confirm, "overwrite"):
+                return blocked
+        elif p.exists():
             from backend.core import file_confirm
             if not file_confirm.consume(confirm, "overwrite", [str(p)]):
                 return file_confirm.request("overwrite", [str(p)], f"Overwrite existing file {p}?")
@@ -439,7 +463,7 @@ def write_file(path: str, content: str, confirm: str | None = None) -> str:
         return f"Error writing file: {e}"
 
 
-def append_file(path: str, content: str) -> str:
+def append_file(path: str, content: str, confirm: str | None = None) -> str:
     if not path or not path.strip():
         return "Error: No file path provided."
     if content is None:
@@ -448,6 +472,8 @@ def append_file(path: str, content: str) -> str:
         p = Path(path.strip())
         if not _is_path_allowed(p):
             return f"Access denied: path '{path}' is not in allowed directories (Documents, Desktop, projects)."
+        if blocked := _exec_write_guard(p, confirm, "create"):
+            return blocked
         p.parent.mkdir(parents=True, exist_ok=True)
         existed = p.exists()
         with p.open("a", encoding="utf-8") as f:

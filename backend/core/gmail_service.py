@@ -212,12 +212,22 @@ def get_attachment(message_id: str, attachment_id: str, account: str = "agent") 
 
 def get_history(start_history_id: str, history_types: list | None = None,
                 account: str = "agent") -> dict:
+    """All history pages since start_history_id, merged into one response."""
     svc = get_gmail_service(account)
-    return svc.users().history().list(
-        userId="me",
-        startHistoryId=start_history_id,
-        historyTypes=history_types or ["messageAdded", "labelAdded"],
-    ).execute()
+    out: dict = {"history": []}
+    token = None
+    while True:
+        kwargs: dict = {"userId": "me", "startHistoryId": start_history_id,
+                        "historyTypes": history_types or ["messageAdded", "labelAdded"]}
+        if token:
+            kwargs["pageToken"] = token
+        page = svc.users().history().list(**kwargs).execute()
+        out["history"].extend(page.get("history", []) or [])
+        if page.get("historyId"):
+            out["historyId"] = page["historyId"]
+        token = page.get("nextPageToken")
+        if not token:
+            return out
 
 
 def _refuse_user_writes(account: str, op: str) -> None:

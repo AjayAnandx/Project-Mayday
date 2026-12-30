@@ -172,7 +172,7 @@ export function useMusicPlayer(): UseMusicPlayerReturn {
     const nxt = q[nextIdx]
     if (!nxt || nxt.stream_url || !nxt.video_id) return
     // fire-and-forget, patch queue when done
-    fetchStream(nxt.video_id).then(res => {
+    void fetchStream(nxt.video_id).then(res => {
       if (!res?.stream_url) return
       setQueue(prev => {
         const copy = [...prev]
@@ -194,8 +194,7 @@ export function useMusicPlayer(): UseMusicPlayerReturn {
     el.src = track.stream_url
     el.load()
     el.volume = volumeRef.current
-    const p = el.play()
-    if (p) p.then(() => {
+    el.play().then(() => {
       setIsPlaying(true); setNeedsGesture(false); setPlayError(null)
       // prefetch next 1 ahead for gapless queue
       prefetchNext(currentIdxRef.current)
@@ -206,7 +205,7 @@ export function useMusicPlayer(): UseMusicPlayerReturn {
         else setPlayError(e?.message || 'Playback blocked — tap Play')
         setIsPlaying(false)
       })
-    postHistory(track)
+    void postHistory(track)
     const prev = listenRef.current
     if (prev && !prev.done && prev.vid !== track.video_id && prev.sec > 0) postEvent(prev, 'skipped')
     if (!prev || prev.vid !== track.video_id || prev.done) {
@@ -265,7 +264,7 @@ export function useMusicPlayer(): UseMusicPlayerReturn {
   }, [attemptPlay, fetchStream])
 
   useEffect(() => {
-    if (current) loadCurrent(current)
+    if (current) void loadCurrent(current)
   }, [current?.video_id, current?.stream_url, current?.is_audio_only, loadCurrent])
 
   // Global gesture retry
@@ -385,8 +384,7 @@ export function useMusicPlayer(): UseMusicPlayerReturn {
     const el = getActiveEl()
     if (!el) return
     setPlayError(null)
-    const p = el.play()
-    if (p) p.then(()=>{ setIsPlaying(true); setNeedsGesture(false) })
+    el.play().then(()=>{ setIsPlaying(true); setNeedsGesture(false) })
       .catch((e:any)=>{ if(e?.name==='NotAllowedError') setNeedsGesture(true); else setPlayError(e?.message||'Play failed'); })
   }, [getActiveEl])
 
@@ -483,7 +481,7 @@ export function useMusicPlayer(): UseMusicPlayerReturn {
       const ch = popoutChannelsRef.current.get(tabId) || bc
       if (ch) { try { ch.postMessage(msg); ok = true } catch {} }
       if (!ok && popoutWin && !popoutWin.closed) {
-        try { popoutWin.postMessage({ ...msg, _tabId: tabId }, '*'); ok = true } catch {}
+        try { popoutWin.postMessage({ ...msg, _tabId: tabId }, window.location.origin); ok = true } catch {}
       }
       return ok
     }
@@ -513,6 +511,7 @@ export function useMusicPlayer(): UseMusicPlayerReturn {
       }
     }
     const onWinMsgTab = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin) return // popout is same-origin; ignore anything else
       if (!e.data || typeof e.data !== 'object') return
       const d: any = e.data
       if (d._tabId && d._tabId !== tabId) return
@@ -599,7 +598,7 @@ export function useMusicPlayer(): UseMusicPlayerReturn {
       let ok=false;
       const withId = Object.assign({}, msg, {_tabId: tabId});
       if(bc){ try{ bc.postMessage(withId); ok=true; }catch(e){} }
-      if(!ok && window.opener){ try{ window.opener.postMessage(withId,'*'); ok=true; }catch(e){} }
+      if(!ok && window.opener){ try{ window.opener.postMessage(withId,${JSON.stringify(window.location.origin)}); ok=true; }catch(e){} }
       return ok;
     };
     const ytCmd = (func, args)=>{
@@ -763,7 +762,7 @@ export function useMusicPlayer(): UseMusicPlayerReturn {
     if (explicitIsPlaying !== undefined && isPlaying === explicitIsPlaying) return
     let ok = false
     if (ch) { try { ch.postMessage({ type: nextType, _tabId: id }); ok = true } catch {} }
-    if (!ok && w && !w.closed) { try { w.postMessage({ type: nextType, _tabId: id }, '*'); ok = true } catch {} }
+    if (!ok && w && !w.closed) { try { w.postMessage({ type: nextType, _tabId: id }, window.location.origin); ok = true } catch {} }
     if (ok) {
       popoutPlayingRef.current.set(id, targetPlaying)
       setOpenPopouts(prev => prev.map(t => t.id === id ? { ...t, isPlaying: targetPlaying } : t))

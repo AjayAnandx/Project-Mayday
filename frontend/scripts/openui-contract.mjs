@@ -8,7 +8,8 @@ import { loadLibrary } from './openui-lib.mjs'
 const { library, core } = await loadLibrary()
 const parser = core.createParser(library.toJSONSchema(), library.root)
 
-function count(node, acc = { elements: 0, types: new Set() }) {
+function count(node, acc) {
+  acc ??= { elements: 0, types: new Set() }
   if (Array.isArray(node)) node.forEach(n => count(n, acc))
   else if (node && typeof node === 'object') {
     if (node.type === 'element') {

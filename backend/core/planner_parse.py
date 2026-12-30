@@ -176,7 +176,7 @@ def parse_quick_add(text: str, now: datetime | None = None) -> dict:
 
     title = re.sub(r"\s+", " ", s).strip(" ,.-")
     title = re.sub(r"^(?:to|by)\s+", "", title, flags=re.I)
-    title = re.sub(r"\s+(?:by|on|at)$", "", title, flags=re.I)
+    title = re.sub(r"\s(?:by|on|at)$", "", title, flags=re.I)
     out["title"] = title[:1].upper() + title[1:] if title else text.strip()
     return out
 

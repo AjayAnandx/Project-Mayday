@@ -104,6 +104,11 @@ def snapshot(now: datetime | None = None, manifest: dict | None = None) -> dict 
             out["model_changes"][key] = [om.get(key), nm.get(key)]
             ev.record("model_change", f"My {key} model changed from {om.get(key) or 'none'} to {nm.get(key) or 'none'}",
                       f"registry:{sid}:model:{key}", ts=ts)
+    if "chat" in out["model_changes"]:
+        from backend.brain.selfmodel.continuity import rebaseline
+        rebaseline(ev.to_utc(ts), om.get("chat"))
+        ev.record("milestone", "My reasoning model changed, so I started re-measuring my strengths",
+                  f"registry:{sid}:rebaseline", ts=ts)
     return out
 
 

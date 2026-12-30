@@ -25,7 +25,7 @@ def category_playbook(research_type: str, root: Path = ROOT) -> tuple[dict, str]
     """(front-matter dict, body) for a research type, falling back to _default.md."""
     text = _read(root / "categories" / f"{research_type}.md") or _read(root / "categories" / "_default.md")
     meta: dict = {}
-    m = re.match(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", text, re.S)
+    m = re.match(r"^---[ \t]*\n(.*?)\n---\s*(.*)$", text, re.S)
     if m:
         try:
             meta = yaml.safe_load(m.group(1)) or {}
@@ -56,7 +56,7 @@ def markdown_sections(body: str, names: list[str]) -> str:
     wanted = {n.strip().lower() for n in names if n.strip()}
     out, keep, level = [], False, 0
     for line in body.splitlines():
-        h = re.match(r"^(#{1,6})\s+(.*?)\s*$", line)
+        h = re.match(r"^(#{1,6})\s(.*)$", line)  # title is .strip()ped below
         if h:
             lvl, title = len(h.group(1)), h.group(2).strip().lower()
             if keep and lvl <= level:

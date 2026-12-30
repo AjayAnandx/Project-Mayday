@@ -10,7 +10,7 @@ const FILTERS: { key: LearnedFilter; label: string }[] = [
 
 function when(iso: string) {
   const d = new Date(iso)
-  return isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
 function KindIcon({ kind }: { kind: LearnedItem['kind'] }) {
@@ -44,7 +44,7 @@ function Row({ item, onConfirm, onReject, onEdit }: {
             >
               <span className="text-xs text-subtext0 shrink-0">{item.subject} {item.predicate?.replace(/_/g, ' ')}</span>
               <input
-                autoFocus
+                autoFocus // NOSONAR: inline edit field opened by an explicit edit click
                 value={value}
                 onChange={(e) => setValue(e.target.value)}
                 className="flex-1 min-w-0 px-2 py-1 text-xs bg-surface1 border border-surface2 rounded-lg text-text focus:outline-none focus:ring-1 focus:ring-green/50"

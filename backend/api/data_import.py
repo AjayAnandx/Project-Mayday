@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, File, UploadFile, Form, HTTPException
 
 from backend.api.documents import read_capped
@@ -10,6 +12,7 @@ from backend.functions.data_import import (
     save_uploaded_file,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/data", tags=["data-import"])
 
 
@@ -26,7 +29,8 @@ async def upload_file(file: UploadFile = File(...)):
     try:
         file_id = save_uploaded_file(content, file.filename)
     except ValueError as e:
-        raise HTTPException(status_code=413, detail=str(e))
+        logger.warning("upload rejected: %s", e)
+        raise HTTPException(status_code=413, detail="File too large or invalid")
     
     return {"file_id": file_id, "filename": file.filename, "size": len(content)}
 
@@ -40,7 +44,8 @@ async def parse_file(
     """Parse an uploaded file and return structured data preview."""
     result = import_data(file_id, sheet_name, header_row)
     if "error" in result:
-        raise HTTPException(status_code=400, detail=result["error"])
+        logger.warning("data import failed: %s", result["error"])
+        raise HTTPException(status_code=400, detail="Import failed")
     return result
 
 
@@ -56,7 +61,8 @@ async def import_to_store(
     """Import parsed data into research or project as data_points."""
     result = import_data_to_store(file_id, sheet_name, header_row, store_type, topic, project_name)
     if "error" in result:
-        raise HTTPException(status_code=400, detail=result["error"])
+        logger.warning("data import failed: %s", result["error"])
+        raise HTTPException(status_code=400, detail="Import failed")
     return result
 
 

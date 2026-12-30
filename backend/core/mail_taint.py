@@ -22,6 +22,8 @@ WEB_READ_TOOLS = frozenset({
     "check_element_sandbox", "visual_diff_sandbox",
     "web_search_exa", "web_fetch_exa", "web_search_advanced_exa", "fetch",
     "Playwright_navigate", "Playwright_screenshot", "Playwright_get_visible_html", "Playwright_get_visible_text",
+    # third-party documents: repo files, PDFs, papers, saved research notes
+    "get_file_contents", "read_pdf", "search_academic", "search_research",
 })
 # query_operations / unified_search / the "Recent operations" prompt block hide email subjects instead of tainting
 TAINT_SOURCES = MAIL_READ_TOOLS | WEB_READ_TOOLS

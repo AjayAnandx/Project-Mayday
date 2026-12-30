@@ -20,7 +20,7 @@ export function useDocuments() {
   }, [])
 
   useEffect(() => {
-    load()
+    void load()
   }, [load])
 
   useEffect(() => {

@@ -42,7 +42,8 @@ def test_tool_budget_phase1():
     # File manager: + 12 fs_* tools = 168
     # Claude Code supervisor: + cc_task, cc_stop = 170; + start_project/approve/status/pause/resume/feedback = 176
     # Self-model: + whoami, my_changes, my_activity, my_performance, capabilities_at = 181
-    assert len(defs) == 181, f"expected 181 defs, got {len(defs)}"
+    # + self_fix_brief, my_autonomy, state_of_us = 184
+    assert len(defs) == 184, f"expected 184 defs, got {len(defs)}"
 
 
 def test_retired_music_names_gone_from_defs():

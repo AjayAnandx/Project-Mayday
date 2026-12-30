@@ -131,6 +131,7 @@ def test_focus_habit_needs_two_weeks(_env):
     from backend.brain import habits
     bus = _env["bus"]
     now = datetime.now(timezone.utc)
+    now -= timedelta(days=(now.weekday() - 3) % 7)    # last Thursday: d=1..3 stay in one ISO week
     for d in (1, 2, 3):                               # one week only
         bus.publish("focus_start", "desktop", {"category": "code"},
                     ts=(now - timedelta(days=d)).replace(hour=15).isoformat())

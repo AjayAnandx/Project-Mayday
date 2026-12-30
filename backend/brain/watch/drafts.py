@@ -101,7 +101,7 @@ def _ask_model(mail: str, style: str, client: list[str], examples: list[str]) ->
         if err:
             msgs = msgs[:2] + [{"role": "user", "content": f"Invalid: {err[:200]}. JSON only."}]
         content, _ = client_.extract_response(client_.chat(msgs, temperature=0.3, max_tokens=700))
-        s = re.sub(r"^```(?:json)?|```$", "", (content or "").strip(), flags=re.M).strip()
+        s = re.sub(r"(?:^```(?:json)?)|(?:```$)", "", (content or "").strip(), flags=re.M).strip()
         try:
             a, b = s.find("{"), s.rfind("}")
             return _Draft.model_validate(json.loads(s[a:b + 1] if a >= 0 else s))

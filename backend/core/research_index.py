@@ -91,10 +91,7 @@ class ResearchIndex:
                             # dedup: if already added from artifacts, extend text
                             if doc_id in self._meta:
                                 # already indexed artifacts report, skip legacy duplicate
-                                if str(base).find("artifacts") != -1:
-                                    continue
-                                else:
-                                    continue
+                                continue
                             name_text = self._doc_text([f.name, f"report:{slug}"])
                             self._ngram.add(doc_id, self._doc_text([name_text, text]))
                             self._ranker.add(doc_id, self._doc_text([name_text, text]))

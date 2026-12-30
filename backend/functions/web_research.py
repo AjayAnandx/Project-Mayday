@@ -53,7 +53,7 @@ def _coerce_sources(sources) -> list | str:
         else:
             # Strip any surrounding markdown fences if present.
             if text.startswith("```"):
-                text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text).strip()
+                text = re.sub(r"^```(?:json)?", "", text).strip().removesuffix("```").strip()
         try:
             parsed = json.loads(text)
         except json.JSONDecodeError:

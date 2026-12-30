@@ -17,7 +17,17 @@ PROJECTS_DIR = Path(_cfg_dir).resolve() if _cfg_dir else (Path(__file__).resolve
 ALLOWED_COMMANDS = {
     "npm", "npx", "python", "python3", "node",
     "git", "bun", "cargo", "go", "make", "poetry", "uv",
-    "cp", "mkdir", "copy",
+    "mkdir",
+}
+# Subcommands that run unasked; anything else (exec, x, tool run, pip, go run, push...) needs approval.
+_SAFE_SUBCMDS = {
+    "git": {"status", "diff", "log", "add", "commit", "show", "branch", "rev-parse"},
+    "npm": {"install", "i", "ci", "run", "test"},
+    "bun": {"install", "i", "run", "test"},
+    "uv": {"sync", "run"},
+    "poetry": {"install", "run"},
+    "cargo": {"build", "check", "test", "run"},
+    "go": {"build", "test", "vet"},
 }
 # npx downloads and runs any package by name; only these well-known tools run unasked.
 NPX_TOOLS = {"vite", "tsc", "eslint", "prettier", "playwright", "vitest", "jest", "next", "astro"}
@@ -59,8 +69,9 @@ def needs_approval(command: str) -> bool:
         return tool.split("@")[0].lower() not in NPX_TOOLS
     if prog in ("npm", "bun", "uv", "poetry") and args[:1] and args[0].lower() in ("install", "i", "add") and len(args) > 1:
         return True  # a named package runs its install scripts; plain `npm install` uses the lockfile
-    if prog == "git" and args[:1] and args[0].lower() in ("clone", "fetch", "pull", "push", "remote", "submodule", "config"):
-        return True
+    if prog in _SAFE_SUBCMDS:
+        # a flag before the subcommand (--git-dir, -C, --no-pager, --prefix...) changes what runs: ask
+        return not args or args[0].startswith("-") or args[0].lower() not in _SAFE_SUBCMDS[prog]
     return False
 
 
@@ -174,6 +185,8 @@ class ProjectRunner:
 
     def write_file(self, path: str, content: str) -> str:
         full = self._resolve_path(path)
+        if ".git" in {x.lower() for x in full.relative_to(self.project_dir.resolve()).parts}:
+            return "Refused: writing inside .git (hooks run code) is not allowed."
         full.parent.mkdir(parents=True, exist_ok=True)
         full.write_text(content, encoding="utf-8")
         return f"Written {len(content)} chars to {self.slug}/{path}"
@@ -186,6 +199,8 @@ class ProjectRunner:
 
     def delete_file(self, path: str) -> str:
         full = self._resolve_path(path)
+        if full == self.project_dir.resolve():
+            return "Refused: cannot delete the project root."
         if not full.exists():
             return f"Not found: {path}"
         if full.is_dir():

@@ -109,7 +109,7 @@ def _explain_metrics(store, since: str) -> list[dict]:
     with_why = sum(1 for s in shown if (s["why"] or "").strip())
     rate = _rate(with_why, len(shown))
     return [_metric("valid_why", "Shown suggestions with a one-sentence why", rate, "100%",
-                    (rate == 1.0) if shown else None, "rate",
+                    (rate >= 1.0) if shown else None, "rate",
                     f"{rejected} candidate(s) were dropped for having no valid why", len(shown))]
 
 
